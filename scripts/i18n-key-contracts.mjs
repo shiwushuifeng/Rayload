@@ -30,6 +30,8 @@ export const INDIRECT_I18N_KEYS = [
   'preferences.permission-clipboard-hint',
   'preferences.permission-local-network',
   'preferences.permission-local-network-hint',
+  'preferences.permission-overlay',
+  'preferences.permission-overlay-hint',
   'preferences.color-scheme-rose',
   'preferences.color-scheme-sakura',
   'preferences.color-scheme-space',

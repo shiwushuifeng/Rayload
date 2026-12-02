@@ -385,7 +385,7 @@ fn file_extension(name: &str) -> String {
 }
 
 /// Builds compact aggregates so paired devices never need the full history.
-fn aggregate_history(records: Vec<HistoryRecord>) -> HistoryStats {
+pub(crate) fn aggregate_history(records: Vec<HistoryRecord>) -> HistoryStats {
     let today = Local::now().date_naive();
     let start = today - Duration::days(6);
     let mut days = (0..7)

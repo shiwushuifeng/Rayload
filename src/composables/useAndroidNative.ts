@@ -22,6 +22,16 @@ interface RayloadNativeBridge {
   clipboardPermissionStatus(): string
   requestClipboardPermission(): void
   localIpAddress(): string
+  floatOrbEnabled(): boolean
+  floatOrbOverlayStatus(): string
+  requestFloatOrbOverlayPermission(): void
+  setFloatOrbEnabled(enabled: boolean): boolean
+  floatOrbOptions(): string
+  setFloatOrbOptions(raw: string): boolean
+  floatOrbPanelScale(): number
+  setFloatOrbPanelScale(scale: number): boolean
+  floatOrbTheme(): string
+  setFloatOrbTheme(color: string): boolean
   setEngineCredentials(port: number, secret: string): void
   setEnginePaused(paused: boolean): void
   setEngineNotificationQuiet(quiet: boolean): void
@@ -119,6 +129,111 @@ export function requestAndroidInstallPermission(): void {
 /** Returns the active Wi-Fi/Ethernet IPv4 address, or an empty string. */
 export function readAndroidLocalIp(): string {
   return getRayloadNativeBridge()?.localIpAddress() ?? ''
+}
+
+/** Android-only download orb; false on desktop and in the demo. */
+export function readAndroidFloatOrbEnabled(): boolean {
+  try {
+    return getRayloadNativeBridge()?.floatOrbEnabled() ?? false
+  } catch {
+    return false
+  }
+}
+
+/** `granted` only after the user allows "display over other apps". */
+export function readAndroidFloatOrbOverlayStatus(): AndroidPermissionStatus {
+  try {
+    return normalizeStatus(getRayloadNativeBridge()?.floatOrbOverlayStatus())
+  } catch {
+    return 'unavailable'
+  }
+}
+
+/** Opens the system overlay-permission screen for Rayload. */
+export function requestAndroidFloatOrbOverlayPermission(): void {
+  getRayloadNativeBridge()?.requestFloatOrbOverlayPermission()
+}
+
+/**
+ * Persists the switch and starts/stops the native overlay service.
+ * Returns false when the system grant is still missing.
+ */
+export function setAndroidFloatOrbEnabled(enabled: boolean): boolean {
+  try {
+    return getRayloadNativeBridge()?.setFloatOrbEnabled(enabled) ?? false
+  } catch {
+    return false
+  }
+}
+
+export interface AndroidFloatOrbOptions {
+  showSession: boolean
+  showCounts: boolean
+  showCurrent: boolean
+  showHistory: boolean
+  showTaskList: boolean
+}
+
+export const DEFAULT_ANDROID_FLOAT_ORB_OPTIONS: AndroidFloatOrbOptions = {
+  showSession: true,
+  showCounts: true,
+  showCurrent: true,
+  showHistory: true,
+  showTaskList: true,
+}
+
+/** Reads the native panel visibility switches, falling back to all-on. */
+export function readAndroidFloatOrbOptions(): AndroidFloatOrbOptions {
+  try {
+    const raw = getRayloadNativeBridge()?.floatOrbOptions()
+    if (!raw) return { ...DEFAULT_ANDROID_FLOAT_ORB_OPTIONS }
+    const parsed = JSON.parse(raw) as Partial<AndroidFloatOrbOptions>
+    return {
+      showSession: parsed.showSession !== false,
+      showCounts: parsed.showCounts !== false,
+      showCurrent: parsed.showCurrent !== false,
+      showHistory: parsed.showHistory !== false,
+      showTaskList: parsed.showTaskList !== false,
+    }
+  } catch {
+    return { ...DEFAULT_ANDROID_FLOAT_ORB_OPTIONS }
+  }
+}
+
+/** Persists the switches in the orb's own SharedPreferences. */
+export function setAndroidFloatOrbOptions(options: AndroidFloatOrbOptions): boolean {
+  try {
+    return getRayloadNativeBridge()?.setFloatOrbOptions(JSON.stringify(options)) ?? false
+  } catch {
+    return false
+  }
+}
+
+/** Panel scale, clamped by the native side. */
+export function readAndroidFloatOrbPanelScale(): number {
+  try {
+    const scale = getRayloadNativeBridge()?.floatOrbPanelScale()
+    return typeof scale === 'number' && Number.isFinite(scale) ? Math.min(1, Math.max(0.6, scale)) : 0.75
+  } catch {
+    return 0.75
+  }
+}
+
+export function setAndroidFloatOrbPanelScale(scale: number): boolean {
+  try {
+    return getRayloadNativeBridge()?.setFloatOrbPanelScale(scale) ?? false
+  } catch {
+    return false
+  }
+}
+
+/** Mirrors the in-app M3 primary color so the overlay indicator follows the theme. */
+export function syncAndroidFloatOrbTheme(color: string): boolean {
+  try {
+    return getRayloadNativeBridge()?.setFloatOrbTheme(color) ?? false
+  } catch {
+    return false
+  }
 }
 
 /** Shares the local aria2 RPC endpoint with the Android foreground service. */

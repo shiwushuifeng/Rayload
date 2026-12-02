@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <link rel="stylesheet" href="overlay.css" />
+    <title>Rayload</title>
+  </head>
+  <body>
+    <section id="panel" class="panel" role="dialog" aria-label="Rayload status">
+      <div class="limit-panel">
+        <header class="panel-head">
+          <span class="panel-eyebrow" id="panelEyebrow">LIVE STATUS</span>
+          <div class="panel-head-actions">
+            <span class="network-pill" id="networkPill">
+              <i class="network-dot" aria-hidden="true"></i>
+              <span id="networkLabel">Online</span>
+            </span>
+            <button class="icon-button panel-close" id="closePanel" aria-label="Close">×</button>
+          </div>
+        </header>
+
+        <div class="panel-section" id="sessionBlock">
+          <div class="speed-hero">
+            <div class="hero-block">
+              <span class="hero-label" id="downloadLabel">Download</span>
+              <strong class="hero-value"><span id="heroDownload">0 B</span><em>/s</em></strong>
+            </div>
+            <div class="hero-block hero-block--secondary">
+              <span class="hero-label" id="uploadLabel">Upload</span>
+              <span class="hero-value-secondary"><span id="heroUpload">0 B</span><em>/s</em></span>
+            </div>
+          </div>
+          <div class="session-stats">
+            <span><b id="sessionDownloaded">0 B</b> <em id="downloadedLabel">downloaded</em></span>
+            <span><b id="sessionRemaining">0 B</b> <em id="remainingLabel">remaining</em></span>
+          </div>
+        </div>
+
+        <div class="panel-section" id="countsBlock">
+          <div class="status-grid">
+            <div class="status-cell">
+              <span class="status-label" id="activeLabel">Active</span>
+              <strong class="status-value" id="activeValue">0</strong>
+            </div>
+            <div class="status-cell">
+              <span class="status-label" id="waitingLabel">Waiting</span>
+              <strong class="status-value" id="waitingValue">0</strong>
+            </div>
+            <div class="status-cell status-cell--wide">
+              <span class="status-label" id="progressLabel">Overall progress</span>
+              <span class="quality-value" id="progressValue">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-section" id="currentBlock">
+          <div class="task-progress" id="taskProgress" hidden>
+            <div class="task-progress-head">
+              <span class="task-progress-name" id="taskName"></span>
+              <span class="task-progress-meta" id="taskMeta"></span>
+            </div>
+            <div class="task-progress-track"><i id="taskProgressBar"></i></div>
+          </div>
+        </div>
+
+        <div class="panel-section" id="historyBlock">
+          <div class="history-grid">
+            <div class="history-cell">
+              <span class="history-label" id="historyTodayLabel">Today</span>
+              <strong class="history-value" id="historyToday">0 B</strong>
+            </div>
+            <div class="history-cell">
+              <span class="history-label" id="historyTotalLabel">Total</span>
+              <strong class="history-value" id="historyTotal">0 B</strong>
+            </div>
+            <div class="history-cell">
+              <span class="history-label" id="historyTasksLabel">Completed</span>
+              <strong class="history-value" id="historyTasks">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="quick-actions">
+          <button class="button button-secondary quick-action" id="pauseAll">Pause all</button>
+          <button class="button button-secondary quick-action" id="resumeAll">Resume all</button>
+        </div>
+
+        <div class="panel-section" id="taskListBlock">
+          <div class="task-list" id="taskList" hidden></div>
+        </div>
+
+        <div class="panel-extra">
+          <button class="button button-secondary block" id="openApp">Open Rayload</button>
+        </div>
+      </div>
+    </section>
+
+    <button id="capsule" class="capsule idle" aria-label="Rayload download status">
+      <span class="mode">
+        <i>
+          <svg class="gauge" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M256 80a176 176 0 1 0 0 352 176 176 0 0 0 0-352Z" stroke-dasharray="960 146" stroke-dashoffset="94" />
+            <path d="M256 256l92-70" />
+            <path d="M174 188l20 22" />
+            <path d="M338 188l-20 22" />
+            <path d="M152 286h26" />
+            <path d="M334 286h26" />
+          </svg>
+        </i>
+      </span>
+      <span class="collapsed-chip" aria-hidden="true">
+        <svg class="collapsed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"><path d="M256 80v336M128 288l128 128 128-128" /></svg>
+        <span class="collapsed-value"><span id="collapsedDownload">0 B</span><em>/s</em></span>
+      </span>
+      <span class="value">
+        <span class="speed-row upload">
+          <span class="speed-text">
+            <svg class="speed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M256 432V96M128 224l128-128 128 128" /></svg>
+            <em><span id="capsuleUpload">0 B</span>/s</em>
+          </span>
+          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf">∞</span></span>
+        </span>
+        <span class="speed-row download">
+          <span class="speed-text">
+            <svg class="speed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M256 80v336M128 288l128 128 128-128" /></svg>
+            <span class="speed-value"><span id="capsuleDownload">0 B</span></span>
+            <span class="speed-unit">/s</span>
+          </span>
+          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf">∞</span></span>
+        </span>
+      </span>
+    </button>
+
+    <script src="overlay.js"></script>
+  </body>
+</html>

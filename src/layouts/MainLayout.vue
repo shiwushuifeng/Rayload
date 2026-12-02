@@ -33,6 +33,8 @@ import { providePreferenceActions } from '@/composables/usePreferenceActions'
 import { useNavigationVisibility } from '@/composables/useNavigationVisibility'
 import { useExtensionPanel } from '@/composables/useExtensionPanel'
 import {
+  readAndroidFloatOrbEnabled,
+  readAndroidFloatOrbOverlayStatus,
   setAndroidAppIcon,
   syncAndroidEngineCredentials,
   syncAndroidNotificationMode,
@@ -196,6 +198,16 @@ const taskScope = computed(() => {
 })
 
 const { platform: currentPlatform, isMac, isLinux, isAndroid } = usePlatform()
+
+// Android shows the native overlay capsule instead of the in-app Speedometer.
+// Hide the Vue capsule only while the overlay is actually enabled and granted
+// so the user always has one speed control, never two.
+const androidOverlayActive = ref(false)
+
+function refreshAndroidOverlayActive(): void {
+  androidOverlayActive.value =
+    isAndroid.value && readAndroidFloatOrbEnabled() && readAndroidFloatOrbOverlayStatus() === 'granted'
+}
 const narrowNavigation = useMediaQuery('(max-width: 768px)')
 const compactNavigation = computed(() => isAndroid.value || narrowNavigation.value)
 const mobileModalOpen = computed(() => isAndroid.value && appStore.addTaskVisible)
@@ -589,6 +601,13 @@ onMounted(async () => {
     window.addEventListener('rayload-back-home', onAndroidBackHome)
   }
 
+  // Registered on every platform so a late platform probe still hides the
+  // in-app capsule once the native overlay becomes active.
+  refreshAndroidOverlayActive()
+  window.addEventListener('rayload-float-orb-changed', refreshAndroidOverlayActive)
+  window.addEventListener('rayload-permission-state-changed', refreshAndroidOverlayActive)
+  document.addEventListener('visibilitychange', refreshAndroidOverlayActive)
+
   // Platform is initialised by usePlatform() singleton — no per-component call needed.
 
   // Show the main window now that the frontend has mounted and the
@@ -939,6 +958,9 @@ onUnmounted(() => {
     delete window.__rayloadHandleBack
     window.removeEventListener('rayload-back-home', onAndroidBackHome)
   }
+  window.removeEventListener('rayload-float-orb-changed', refreshAndroidOverlayActive)
+  window.removeEventListener('rayload-permission-state-changed', refreshAndroidOverlayActive)
+  document.removeEventListener('visibilitychange', refreshAndroidOverlayActive)
 
   stopSnapshotListener()
   unlistenTaskMonitor.forEach((fn) => fn())
@@ -1016,7 +1038,14 @@ onUnmounted(() => {
       @close="requestClose"
       @maximize-toggled="onMaximizeToggled"
     />
-    <Speedometer v-if="preferenceStore.config.showSpeedometer && !isPreferencePage && route.name !== 'statistics'" />
+    <Speedometer
+      v-if="
+        preferenceStore.config.showSpeedometer &&
+        !androidOverlayActive &&
+        !isPreferencePage &&
+        route.name !== 'statistics'
+      "
+    />
     <KeepAwakeOverlay />
     <AboutPanel :show="showAbout" @close="showAbout = false" />
     <AndroidPermissionWelcome />

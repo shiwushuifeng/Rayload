@@ -24,6 +24,8 @@ const permissions = [
   'android.permission.WAKE_LOCK',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   'android.permission.VIBRATE',
+  'android.permission.SYSTEM_ALERT_WINDOW',
+  'android.permission.REORDER_TASKS',
   'android.permission.MANAGE_EXTERNAL_STORAGE',
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.WRITE_EXTERNAL_STORAGE',
@@ -99,6 +101,17 @@ if (!manifest.includes('EngineForegroundService')) {
             android:name=".EngineForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync"
+            android:stopWithTask="true" />
+    </application>`,
+  )
+}
+
+if (!manifest.includes('FloatOrbService')) {
+  manifest = manifest.replace(
+    '    </application>',
+    `        <service
+            android:name=".FloatOrbService"
+            android:exported="false"
             android:stopWithTask="true" />
     </application>`,
   )

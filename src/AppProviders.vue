@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** @fileoverview Naive UI theme, locale, message and dialog providers shared by every window. */
-import { computed, provide, watchEffect } from 'vue'
+import { computed, provide, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   NConfigProvider,
@@ -57,11 +57,19 @@ import { setIecSizeUnits } from '@shared/utils/format'
 import { isSupportedLocale, type SupportedLocale } from '@shared/localeCatalog'
 
 import { APP_COLOR_TOKENS_KEY, useColorScheme } from './composables/useColorScheme'
+import { syncAndroidFloatOrbTheme } from './composables/useAndroidNative'
 
 const { locale: currentLocale } = useI18n()
 const { isDark } = useTheme()
 const { colorTokens, themeOverrides } = useColorScheme()
 provide(APP_COLOR_TOKENS_KEY, colorTokens)
+watch(
+  () => colorTokens.value.primary.color,
+  (color) => {
+    if (color) syncAndroidFloatOrbTheme(color)
+  },
+  { immediate: true },
+)
 useReducedMotionClass()
 useInterfaceScale()
 useMaterialRipple()

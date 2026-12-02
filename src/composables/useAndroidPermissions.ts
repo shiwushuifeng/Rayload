@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   getRayloadNativeBridge,
+  readAndroidFloatOrbOverlayStatus,
   readAndroidPermissionStatuses,
   requestAndroidBatteryOptimizationExemption,
   requestAndroidClipboardPermission,
+  requestAndroidFloatOrbOverlayPermission,
   requestAndroidInstallPermission,
   requestAndroidLocalNetworkPermission,
   requestAndroidNotificationPermission,
@@ -12,7 +14,14 @@ import {
   type AndroidPermissionStatus,
 } from '@/composables/useAndroidNative'
 
-export type AndroidPermissionKey = 'storage' | 'notification' | 'local-network' | 'battery' | 'install' | 'clipboard'
+export type AndroidPermissionKey =
+  | 'storage'
+  | 'notification'
+  | 'local-network'
+  | 'battery'
+  | 'install'
+  | 'clipboard'
+  | 'overlay'
 
 export const ANDROID_PERMISSION_KEYS: readonly AndroidPermissionKey[] = [
   'storage',
@@ -21,18 +30,26 @@ export const ANDROID_PERMISSION_KEYS: readonly AndroidPermissionKey[] = [
   'battery',
   'install',
   'clipboard',
+  'overlay',
 ]
 
 export function useAndroidPermissions() {
-  const statuses = ref<Record<AndroidPermissionKey, AndroidPermissionStatus>>(readAndroidPermissionStatuses())
+  const statuses = ref<Record<AndroidPermissionKey, AndroidPermissionStatus>>(readAllStatuses())
   const authorizing = ref(false)
   let queue: AndroidPermissionKey[] = []
 
   const supported = computed(() => getRayloadNativeBridge() !== null)
   const missing = computed(() => ANDROID_PERMISSION_KEYS.filter((key) => statuses.value[key] === 'denied'))
 
+  function readAllStatuses(): Record<AndroidPermissionKey, AndroidPermissionStatus> {
+    return {
+      ...readAndroidPermissionStatuses(),
+      overlay: readAndroidFloatOrbOverlayStatus(),
+    }
+  }
+
   function refresh(): void {
-    statuses.value = readAndroidPermissionStatuses()
+    statuses.value = readAllStatuses()
   }
 
   function request(key: AndroidPermissionKey): void {
@@ -55,6 +72,9 @@ export function useAndroidPermissions() {
         break
       case 'clipboard':
         requestAndroidClipboardPermission()
+        break
+      case 'overlay':
+        requestAndroidFloatOrbOverlayPermission()
         break
     }
   }

@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NIcon, NSwitch, NTag } from 'naive-ui'
 import {
+  AlbumsOutline,
   BatteryHalfOutline,
   CheckmarkCircleOutline,
   ClipboardOutline,
@@ -70,6 +71,7 @@ function iconFor(key: AndroidPermissionKey) {
   if (key === 'local-network') return WifiOutline
   if (key === 'install') return CubeOutline
   if (key === 'clipboard') return ClipboardOutline
+  if (key === 'overlay') return AlbumsOutline
   return BatteryHalfOutline
 }
 

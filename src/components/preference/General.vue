@@ -4,7 +4,7 @@ const { preferenceLabelWidth } = usePreferenceLabelWidth()
  * @fileoverview General preference tab: system info, language, how downloads arrive (browser
  * extension, clipboard), notifications, update, appearance, startup & tray, default programs.
  */
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePreferenceStore } from '@/stores/preference'
 import { useAppStore } from '@/stores/app'
@@ -15,7 +15,20 @@ import { invoke } from '@tauri-apps/api/core'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { arch as osArch, locale as getLocale, version as osVersion } from '@tauri-apps/plugin-os'
 import { usePlatform } from '@/composables/usePlatform'
-import { setAndroidAppIcon } from '@/composables/useAndroidNative'
+import {
+  DEFAULT_ANDROID_FLOAT_ORB_OPTIONS,
+  readAndroidFloatOrbEnabled,
+  readAndroidFloatOrbOptions,
+  readAndroidFloatOrbOverlayStatus,
+  readAndroidFloatOrbPanelScale,
+  requestAndroidFloatOrbOverlayPermission,
+  setAndroidAppIcon,
+  setAndroidFloatOrbEnabled,
+  setAndroidFloatOrbOptions,
+  setAndroidFloatOrbPanelScale,
+  type AndroidFloatOrbOptions,
+  type AndroidPermissionStatus,
+} from '@/composables/useAndroidNative'
 import { getVersion as getAppVersion } from '@tauri-apps/api/app'
 import { resolveSystemLocale } from '@shared/utils/locale'
 import { loadLocale } from '@/composables/useLocale'
@@ -42,6 +55,9 @@ import {
   NColorPicker,
   NIcon,
   NModal,
+  NCollapse,
+  NCollapseItem,
+  NSlider,
 } from 'naive-ui'
 import PreferenceActionRegistration from './PreferenceActionRegistration.vue'
 import MTooltip from '@/components/common/MTooltip.vue'
@@ -182,6 +198,58 @@ const selectedClipboardTypes = computed<string[]>({
 const floatWindowOptions = computed(() =>
   FLOAT_WINDOW_MODES.map((value) => ({ value, label: t(FLOAT_WINDOW_MODE_LABELS[value]) })),
 )
+
+// ── Android native floating orb ──────────────────────────────────────
+// The orb is a native overlay, so its switch lives in SharedPreferences
+// rather than the app config. The bridge owns both the switch and the
+// system "display over other apps" grant.
+const floatOrbEnabled = ref(false)
+const floatOrbOverlay = ref<AndroidPermissionStatus>('unavailable')
+const floatOrbOptions = ref<AndroidFloatOrbOptions>({ ...DEFAULT_ANDROID_FLOAT_ORB_OPTIONS })
+const floatOrbPanelScale = ref(0.75)
+const floatOrbScalePercent = computed({
+  get: () => Math.round(floatOrbPanelScale.value * 100),
+  set: (percent: number) => updateFloatOrbPanelScale(percent / 100),
+})
+type FloatOrbOptionKey = keyof AndroidFloatOrbOptions
+
+function refreshFloatOrbState(): void {
+  if (!isAndroid.value) return
+  floatOrbEnabled.value = readAndroidFloatOrbEnabled()
+  floatOrbOverlay.value = readAndroidFloatOrbOverlayStatus()
+  floatOrbOptions.value = readAndroidFloatOrbOptions()
+  floatOrbPanelScale.value = readAndroidFloatOrbPanelScale()
+  window.dispatchEvent(new CustomEvent('rayload-float-orb-changed'))
+}
+
+function updateFloatOrbOption(key: FloatOrbOptionKey, value: boolean): void {
+  floatOrbOptions.value = { ...floatOrbOptions.value, [key]: value }
+  setAndroidFloatOrbOptions(floatOrbOptions.value)
+}
+
+function updateFloatOrbPanelScale(scale: number): void {
+  if (!setAndroidFloatOrbPanelScale(scale)) return
+  floatOrbPanelScale.value = scale
+}
+
+function handleFloatOrbToggle(enabled: boolean): void {
+  const started = setAndroidFloatOrbEnabled(enabled)
+  floatOrbEnabled.value = enabled
+  refreshFloatOrbState()
+  if (enabled && !started) {
+    message.warning(t('preferences.float-orb-permission-warning'))
+  }
+}
+
+function handleFloatOrbPermission(): void {
+  requestAndroidFloatOrbOverlayPermission()
+}
+
+onMounted(() => {
+  refreshFloatOrbState()
+  window.addEventListener('rayload-permission-state-changed', refreshFloatOrbState)
+})
+onUnmounted(() => window.removeEventListener('rayload-permission-state-changed', refreshFloatOrbState))
 
 // Note: the legacy one-shot locale sync watcher has been removed.
 // With 'auto' as an explicit option, there is no async race condition
@@ -578,6 +646,74 @@ onMounted(async () => {
           <NSwitch v-model:value="form.dockBadgeSpeed" />
         </NFormItem>
 
+        <NFormItem v-if="isAndroid">
+          <template #label>
+            <PreferenceHintLabel :label="t('preferences.float-orb')" :hint="t('preferences.float-orb-hint')" />
+          </template>
+          <NSwitch :value="floatOrbEnabled" @update:value="handleFloatOrbToggle" />
+        </NFormItem>
+        <NFormItem v-if="isAndroid && floatOrbEnabled && floatOrbOverlay !== 'granted'">
+          <NButton size="small" secondary type="primary" @click="handleFloatOrbPermission">
+            {{ t('preferences.float-orb-grant') }}
+          </NButton>
+        </NFormItem>
+
+        <NCollapse v-if="isAndroid && floatOrbEnabled" class="float-orb-settings">
+          <NCollapseItem :title="t('preferences.float-orb-panel')" name="panel">
+            <NFormItem :label="t('preferences.float-orb-show-session')">
+              <NSwitch
+                :value="floatOrbOptions.showSession"
+                @update:value="(value: boolean) => updateFloatOrbOption('showSession', value)"
+              />
+            </NFormItem>
+            <NFormItem :label="t('preferences.float-orb-show-counts')">
+              <NSwitch
+                :value="floatOrbOptions.showCounts"
+                @update:value="(value: boolean) => updateFloatOrbOption('showCounts', value)"
+              />
+            </NFormItem>
+            <NFormItem :label="t('preferences.float-orb-show-current')">
+              <NSwitch
+                :value="floatOrbOptions.showCurrent"
+                @update:value="(value: boolean) => updateFloatOrbOption('showCurrent', value)"
+              />
+            </NFormItem>
+            <NFormItem :label="t('preferences.float-orb-show-history')">
+              <NSwitch
+                :value="floatOrbOptions.showHistory"
+                @update:value="(value: boolean) => updateFloatOrbOption('showHistory', value)"
+              />
+            </NFormItem>
+            <NFormItem :label="t('preferences.float-orb-show-task-list')">
+              <NSwitch
+                :value="floatOrbOptions.showTaskList"
+                @update:value="(value: boolean) => updateFloatOrbOption('showTaskList', value)"
+              />
+            </NFormItem>
+          </NCollapseItem>
+
+          <NCollapseItem :title="t('preferences.float-orb-size')" name="size">
+            <NFormItem>
+              <template #label>
+                <PreferenceHintLabel
+                  :label="t('preferences.float-orb-scale')"
+                  :hint="t('preferences.float-orb-scale-hint')"
+                />
+              </template>
+              <div class="float-orb-scale">
+                <NSlider
+                  v-model:value="floatOrbScalePercent"
+                  :min="60"
+                  :max="100"
+                  :step="5"
+                  :format-tooltip="(value: number) => `${value}%`"
+                />
+                <span class="float-orb-scale-value">{{ floatOrbScalePercent }}%</span>
+              </div>
+            </NFormItem>
+          </NCollapseItem>
+        </NCollapse>
+
         <NavigationCustomization v-if="isAndroid" />
 
         <!-- ⑪ Startup & Tray -->
@@ -800,5 +936,19 @@ onMounted(async () => {
   margin-top: 6px;
   font-size: var(--font-size-xs);
   line-height: 1.5;
+}
+
+.float-orb-scale {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+}
+
+.float-orb-scale-value {
+  min-width: 40px;
+  color: var(--m3-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 </style>

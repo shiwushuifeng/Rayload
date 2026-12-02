@@ -199,6 +199,7 @@ class MainActivity : TauriActivity() {
       runCatching {
         context.stopService(Intent(context, EngineForegroundService::class.java))
       }
+      runCatching { FloatOrbService.stop(context) }
       val activity = (context as? Activity) ?: activeActivity?.get()
       if (activity != null) {
         activity.runOnUiThread { activity.finishAffinity() }
@@ -249,6 +250,7 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     activeActivity = WeakReference(this)
     startEngineService()
+    FloatOrbService.startIfEnabled(this)
     captureShareIntent(intent)
     captureNewDownloadIntent(intent)
   }
@@ -262,6 +264,8 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    // A grant made in system Settings applies as soon as the user returns.
+    FloatOrbService.startIfEnabled(this)
     dispatchNativeEvent("rayload-permission-state-changed")
   }
 
@@ -450,6 +454,47 @@ class MainActivity : TauriActivity() {
     /** Active non-loopback IPv4 address, used by the LAN panel. */
     @JavascriptInterface
     fun localIpAddress(): String = currentLocalIpAddress()
+
+    @JavascriptInterface
+    fun floatOrbEnabled(): Boolean = FloatOrbService.isEnabled(this@MainActivity)
+
+    @JavascriptInterface
+    fun floatOrbOverlayStatus(): String =
+      if (FloatOrbService.overlayGranted(this@MainActivity)) "granted" else "denied"
+
+    @JavascriptInterface
+    fun requestFloatOrbOverlayPermission() {
+      runOnUiThread { FloatOrbService.requestOverlayPermission(this@MainActivity) }
+    }
+
+    /** Returns true only when the orb actually started (permission granted). */
+    @JavascriptInterface
+    fun setFloatOrbEnabled(enabled: Boolean): Boolean =
+      FloatOrbService.setEnabled(this@MainActivity, enabled)
+
+    /** JSON object with the panel's per-field visibility switches. */
+    @JavascriptInterface
+    fun floatOrbOptions(): String = FloatOrbService.optionsJson(this@MainActivity)
+
+    @JavascriptInterface
+    fun setFloatOrbOptions(raw: String): Boolean =
+      FloatOrbService.setOptions(this@MainActivity, raw)
+
+    /** Debug scale for the expanded panel; applied the next time it opens. */
+    @JavascriptInterface
+    fun floatOrbPanelScale(): Float = FloatOrbService.readPanelScale(this@MainActivity)
+
+    @JavascriptInterface
+    fun setFloatOrbPanelScale(scale: Float): Boolean =
+      FloatOrbService.setPanelScale(this@MainActivity, scale)
+
+    /** Theme primary color used by the overlay's activity indicator. */
+    @JavascriptInterface
+    fun floatOrbTheme(): String = FloatOrbService.readThemeAccent(this@MainActivity)
+
+    @JavascriptInterface
+    fun setFloatOrbTheme(color: String): Boolean =
+      FloatOrbService.setThemeAccent(this@MainActivity, color)
   }
 
   private fun openDirectoryPicker() {
@@ -459,14 +504,6 @@ class MainActivity : TauriActivity() {
       EXTERNAL_STORAGE_DOCUMENTS,
       "primary:$APP_DOWNLOAD_DIRECTORY",
     )
-    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-      putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
-      addFlags(
-        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-          Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-          Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
-      )
-    }
     directoryPicker.launch(initialUri)
   }
 

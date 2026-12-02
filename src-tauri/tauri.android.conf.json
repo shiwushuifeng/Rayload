@@ -6,7 +6,7 @@
   },
   "bundle": {
     "android": {
-      "versionCode": 10016,
+      "versionCode": 10020,
       "minSdkVersion": 24
     },
     "externalBin": [

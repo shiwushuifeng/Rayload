@@ -216,6 +216,9 @@ impl Pump {
             .cloned()
             .collect();
         float.sync(app, config.float_window, &stat, &queued);
+        super::float_orb::drain_commands(app, aria2, &queued).await;
+        super::float_orb::refresh_history(app).await;
+        super::float_orb::publish(app, &stat, &queued);
         match monitor {
             Some(monitor) => monitor.observe(app, aria2, &queued).await,
             None => *monitor = Some(Monitor::new(&queued)),

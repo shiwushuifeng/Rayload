@@ -13,6 +13,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Android-only floating download orb. The user grants this from system
+         settings; the app never draws over other apps before that. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
@@ -152,6 +156,13 @@
             android:name=".EngineForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync"
+            android:stopWithTask="true" />
+        <!-- Draws the download orb above other apps. It never becomes a
+             foreground service; the engine service keeps the process alive
+             while a download is running. -->
+        <service
+            android:name=".FloatOrbService"
+            android:exported="false"
             android:stopWithTask="true" />
     </application>
 </manifest>

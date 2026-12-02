@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NCheckbox, NIcon, NInput, NInputNumber, NSwitch, useDialog } from 'naive-ui'
 import {
+  AlbumsOutline,
   ArchiveOutline,
   BatteryHalfOutline,
   CheckmarkCircleOutline,
@@ -79,7 +80,7 @@ const consentAccepted = ref(false)
 const legalShow = ref(false)
 const legalKind = ref<'eula' | 'privacy' | 'disclaimer'>('eula')
 const whatsNew = computed(() => whatsNewFor(appVersion.value))
-const stepCount = 7
+const stepCount = 6
 const selectedLocale = ref(preferenceStore.locale || 'auto')
 const selectedTheme = ref(preferenceStore.config.theme)
 const selectedColorScheme = ref(preferenceStore.config.colorScheme)
@@ -87,7 +88,6 @@ const taskCardMode = ref(preferenceStore.config.taskCardMode)
 const maxConcurrent = ref<number | null>(preferenceStore.config.maxConcurrentDownloads)
 const maxConnections = ref<number | null>(preferenceStore.config.streamMaxConnections)
 const bittorrentEnabled = ref(preferenceStore.config.bittorrentEnabled)
-const floatingOrbEnabled = ref(preferenceStore.config.showSpeedometer)
 const { visibility: navigationVisibility, setItemVisible } = useNavigationVisibility()
 const taskDestinations = useTaskDestinations()
 const autoArchiveEnabled = ref(preferenceStore.config.fileCategoryEnabled)
@@ -233,6 +233,7 @@ function permissionIcon(key: AndroidPermissionKey) {
   if (key === 'storage') return FolderOpenOutline
   if (key === 'notification') return NotificationsOutline
   if (key === 'install') return CubeOutline
+  if (key === 'overlay') return AlbumsOutline
   return BatteryHalfOutline
 }
 
@@ -291,7 +292,6 @@ async function finish(): Promise<void> {
       maxConcurrentDownloads: clampInteger(maxConcurrent.value, 6, 1, 100),
       streamMaxConnections: clampInteger(maxConnections.value, 16, 1, 256),
       bittorrentEnabled: bittorrentEnabled.value,
-      showSpeedometer: floatingOrbEnabled.value,
       fileCategoryEnabled: autoArchiveEnabled.value,
       fileCategories: categories,
     })
@@ -402,7 +402,7 @@ function applyPreset(id: EnginePresetId): void {
   maxConnections.value = preset.connections
 }
 
-const CONSENT_STEP = 6
+const CONSENT_STEP = 5
 
 function next(): void {
   if (step.value < CONSENT_STEP) step.value += 1
@@ -623,22 +623,6 @@ onMounted(() => {
 
                 <template v-else-if="step === 3">
                   <div class="onboarding__heading">
-                    <h2>{{ t('onboarding.floating-orb-title') }}</h2>
-                    <p>{{ t('onboarding.floating-orb-hint') }}</p>
-                  </div>
-                  <div class="onboarding__card">
-                    <div class="onboarding__row">
-                      <div class="onboarding__row-copy">
-                        <strong>{{ t('preferences.show-speedometer') }}</strong>
-                        <span>{{ t('preferences.show-speedometer-hint') }}</span>
-                      </div>
-                      <NSwitch v-model:value="floatingOrbEnabled" />
-                    </div>
-                  </div>
-                </template>
-
-                <template v-else-if="step === 4">
-                  <div class="onboarding__heading">
                     <h2>{{ t('onboarding.engine-title') }}</h2>
                     <p>{{ t('onboarding.engine-description') }}</p>
                   </div>
@@ -733,7 +717,7 @@ onMounted(() => {
                   </div>
                 </template>
 
-                <template v-else-if="step === 5">
+                <template v-else-if="step === 4">
                   <div class="onboarding__heading">
                     <h2>{{ t('onboarding.auth-title') }}</h2>
                     <p>{{ t('onboarding.auth-description') }}</p>

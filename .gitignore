@@ -96,3 +96,7 @@ notify_dingtalk.sh
 
 # Windows reserved device names that MSYS may materialise as character devices
 CON
+
+# Files produced next to the local keystore
+signing/certificate.txt
+signing/*.sha256
