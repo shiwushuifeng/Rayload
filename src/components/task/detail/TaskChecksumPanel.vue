@@ -24,8 +24,7 @@ import {
 import { resolveExistingTaskFile } from '@/composables/useTaskFileTarget'
 import { requestFileRecheck } from '@/composables/useTaskPaths'
 import { isPublishedDigestSource } from '@/composables/useChecksumAutoVerify'
-import { writeAppClipboardText } from '@shared/utils'
-import { getTaskUri } from '@shared/utils'
+import { canVerifyChecksum, getTaskName, getTaskUri, writeAppClipboardText } from '@shared/utils'
 import { getErrorMessage } from '@shared/utils/errorMessage'
 import { logger } from '@shared/logger'
 import { useAppMessage } from '@/composables/useAppMessage'
@@ -77,6 +76,8 @@ const taskSource = computed(() => getTaskUri(props.task))
 const fileName = computed(() => targetPath.value.split(/[\\/]/).pop() || targetPath.value)
 const torrentFiles = computed(() => (props.task.files ?? []).filter((file) => file.selected !== 'false'))
 const showFileList = computed(() => !props.task.remote && torrentFiles.value.length > 1)
+const canVerify = computed(() => canVerifyChecksum(props.task))
+const displayFileName = computed(() => fileName.value || getTaskName(props.task))
 
 const digestRows = computed(() => {
   const value = digests.value
@@ -161,6 +162,7 @@ async function loadRemoteDigests(): Promise<void> {
 }
 
 async function calculate() {
+  if (!canVerify.value || computing.value) return
   const token = ++calculationToken
   computing.value = true
   computeError.value = ''
@@ -223,6 +225,7 @@ async function loadOnlineDigests(result: FileDigests): Promise<void> {
 }
 
 async function loadGitHubDigest() {
+  if (!canVerify.value) return
   const token = ++githubToken
   if (!taskSource.value.toLowerCase().startsWith('https://github.com/')) {
     githubState.value = 'none'
@@ -259,6 +262,7 @@ async function exportDigest() {
 
 /** Per-file calculation for multi-file torrents. */
 async function calculateFile(path: string) {
+  if (!canVerify.value) return
   const state = (fileStates[path] ??= { computing: false, error: '', result: null })
   if (state.computing) return
   state.computing = true
@@ -297,6 +301,7 @@ function resetForTask() {
 }
 
 function autoCalculateForLocalTask() {
+  if (!canVerify.value) return
   if (!props.task.remote) void calculate()
   void loadGitHubDigest()
 }
@@ -308,6 +313,24 @@ watch(
     autoCalculateForLocalTask()
   },
 )
+
+watch(canVerify, (allowed) => {
+  if (allowed) return
+  // A task that restarts (or is removed mid-download) must not keep showing
+  // digests of a file that is no longer complete.
+  calculationToken += 1
+  githubToken += 1
+  if (activeRequestId) void cancelFileDigests(activeRequestId).catch(() => undefined)
+  activeRequestId = null
+  computing.value = false
+  digests.value = null
+  computeError.value = ''
+  githubDigest.value = null
+  githubState.value = 'idle'
+  knownEntries.value = []
+  onlineState.value = 'idle'
+  for (const key of Object.keys(fileStates)) delete fileStates[key]
+})
 
 watch(showFileList, (visible) => {
   if (!visible) return
@@ -323,12 +346,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="checksum-panel">
+    <div v-if="!canVerify" class="checksum-blocked" role="status">
+      <NIcon :size="20"><ShieldCheckmarkOutline /></NIcon>
+      <div class="checksum-blocked-copy">
+        <div class="checksum-blocked-title">{{ t('task.checksum-wait-until-complete') }}</div>
+        <div class="checksum-blocked-hint">{{ t('task.checksum-wait-hint') }}</div>
+      </div>
+    </div>
+
     <div class="checksum-file-card">
       <div class="checksum-file-copy">
         <span class="checksum-file-label">{{ t('task.checksum-file') }}</span>
-        <span class="checksum-file-name technical-text-wrap">{{ fileName || t('task.checksum-no-file') }}</span>
+        <span class="checksum-file-name technical-text-wrap">{{ displayFileName || t('task.checksum-no-file') }}</span>
       </div>
-      <NButton size="small" quaternary :loading="computing" @click="calculate">
+      <NButton size="small" quaternary :loading="computing" :disabled="!canVerify || computing" @click="calculate">
         <template #icon>
           <NIcon><RefreshOutline /></NIcon>
         </template>
@@ -336,147 +367,31 @@ onBeforeUnmount(() => {
       </NButton>
     </div>
 
-    <div v-if="computing" class="checksum-progress" role="status" aria-live="polite">
-      <NSpin size="small" />
-      <div class="checksum-progress-copy">
-        <div class="checksum-progress-title">{{ t('task.checksum-computing') }}</div>
-        <div class="checksum-progress-detail">{{ fileName }}</div>
-      </div>
-      <NButton size="small" secondary @click="cancelCalculation">
-        <template #icon>
-          <NIcon><StopCircleOutline /></NIcon>
-        </template>
-        {{ t('task.checksum-cancel') }}
-      </NButton>
-    </div>
-    <div v-else-if="computeError" class="checksum-error" role="alert">
-      <span>{{ computeError }}</span>
-      <NButton size="small" @click="calculate">{{ t('task.checksum-retry') }}</NButton>
-    </div>
-
-    <template v-else-if="digests">
-      <div class="checksum-rows">
-        <div v-for="row in digestRows" :key="row.key" class="checksum-row">
-          <span class="checksum-algorithm">{{ row.label }}</span>
-          <code class="checksum-value technical-text-wrap">{{ row.value }}</code>
-          <NTag v-if="row.cached" size="tiny" :bordered="false" type="info">{{ t('task.checksum-cached') }}</NTag>
-          <NButton
-            class="checksum-copy"
-            size="tiny"
-            quaternary
-            :aria-label="t('task.checksum-copy', { algorithm: row.label })"
-            @click="copyDigest(row.value, row.label)"
-          >
-            <template #icon>
-              <NIcon><CopyOutline /></NIcon>
-            </template>
-          </NButton>
+    <template v-if="canVerify">
+      <div v-if="computing" class="checksum-progress" role="status" aria-live="polite">
+        <NSpin size="small" />
+        <div class="checksum-progress-copy">
+          <div class="checksum-progress-title">{{ t('task.checksum-computing') }}</div>
+          <div class="checksum-progress-detail">{{ fileName }}</div>
         </div>
-      </div>
-
-      <div class="checksum-actions">
-        <NButton size="small" secondary :disabled="digestRows.length === 0" @click="exportDigest">
+        <NButton size="small" secondary @click="cancelCalculation">
           <template #icon>
-            <NIcon><DocumentTextOutline /></NIcon>
+            <NIcon><StopCircleOutline /></NIcon>
           </template>
-          {{ t('task.checksum-export') }}
+          {{ t('task.checksum-cancel') }}
         </NButton>
       </div>
-
-      <div class="checksum-section">
-        <div class="checksum-section-heading">
-          <NIcon :size="16"><ShieldCheckmarkOutline /></NIcon>
-          <span>{{ t('task.checksum-github-title') }}</span>
-          <NButton
-            size="tiny"
-            quaternary
-            :loading="githubState === 'loading'"
-            :aria-label="t('task.checksum-github-refresh')"
-            @click="loadGitHubDigest"
-          >
-            <template #icon>
-              <NIcon><RefreshOutline /></NIcon>
-            </template>
-          </NButton>
-        </div>
-        <div v-if="githubState === 'loading'" class="checksum-muted">{{ t('task.checksum-github-loading') }}</div>
-        <div v-else-if="githubState === 'found' && githubDigest" class="github-result">
-          <code class="checksum-value technical-text-wrap">
-            {{ rowLabel(githubDigest.algorithm) }}:{{ githubDigest.digest }}
-          </code>
-          <NTag :type="githubMatches ? 'success' : 'error'" size="small" :bordered="false">
-            {{ githubMatches ? t('task.checksum-match') : t('task.checksum-mismatch') }}
-          </NTag>
-        </div>
-        <div v-else-if="githubState === 'error'" class="checksum-muted checksum-muted--error">
-          {{ t('task.checksum-github-unavailable') }}
-        </div>
-        <div v-else class="checksum-muted">{{ t('task.checksum-github-none') }}</div>
+      <div v-else-if="computeError" class="checksum-error" role="alert">
+        <span>{{ computeError }}</span>
+        <NButton size="small" @click="calculate">{{ t('task.checksum-retry') }}</NButton>
       </div>
 
-      <div v-if="catalogEnabled" class="checksum-section">
-        <div class="checksum-section-heading">
-          <NIcon :size="16"><CloudDownloadOutline /></NIcon>
-          <span>{{ t('task.checksum-online-title') }}</span>
-        </div>
-        <div v-if="onlineState === 'loading'" class="checksum-muted">{{ t('task.checksum-online-loading') }}</div>
-        <div v-else-if="onlineState === 'error'" class="checksum-muted checksum-muted--error">
-          {{ t('task.checksum-online-unavailable') }}
-        </div>
-        <div v-else-if="knownEntries.length === 0" class="checksum-muted">{{ t('task.checksum-online-none') }}</div>
-        <div v-for="(entry, index) in knownEntries" :key="`${entry.source}-${index}`" class="github-result">
-          <NTag size="small" :bordered="false" type="success">{{ entry.source }}</NTag>
-          <span class="checksum-muted">
-            {{ t('task.checksum-online-found', { name: entry.fileName || '—' }) }}
-          </span>
-        </div>
-      </div>
-
-      <div class="checksum-expected">
-        <div class="checksum-section-heading">{{ t('task.checksum-expected') }}</div>
-        <div class="checksum-expected-input">
-          <NInput
-            v-model:value="expected"
-            clearable
-            :placeholder="t('task.checksum-expected-placeholder')"
-            :status="expectedInvalid ? 'error' : undefined"
-          />
-          <NTag
-            v-if="expectedValue && !expectedInvalid"
-            :type="expectedMatches ? 'success' : 'error'"
-            size="small"
-            :bordered="false"
-          >
-            {{ expectedMatches ? t('task.checksum-match') : t('task.checksum-mismatch') }}
-          </NTag>
-        </div>
-        <div v-if="expectedInvalid" class="checksum-muted checksum-muted--error">
-          {{ t('task.checksum-expected-invalid') }}
-        </div>
-      </div>
-
-      <div v-if="showFileList" class="checksum-section">
-        <div class="checksum-section-heading">{{ t('task.checksum-files-title') }}</div>
-        <div v-for="file in torrentFiles" :key="file.path" class="checksum-file-row">
-          <div class="checksum-file-row-head">
-            <span class="checksum-file-row-name technical-text-wrap">
-              {{ file.path.split(/[\\/]/).pop() || file.path }}
-            </span>
-            <NButton
-              size="tiny"
-              quaternary
-              :loading="fileStates[file.path]?.computing"
-              @click="calculateFile(file.path)"
-            >
-              {{ t('task.checksum-files-calculate') }}
-            </NButton>
-          </div>
-          <div v-if="fileStates[file.path]?.error" class="checksum-muted checksum-muted--error">
-            {{ fileStates[file.path]?.error }}
-          </div>
-          <div v-for="row in fileStateRows(file.path)" :key="row.key" class="checksum-row checksum-row--nested">
+      <template v-else-if="digests">
+        <div class="checksum-rows">
+          <div v-for="row in digestRows" :key="row.key" class="checksum-row">
             <span class="checksum-algorithm">{{ row.label }}</span>
             <code class="checksum-value technical-text-wrap">{{ row.value }}</code>
+            <NTag v-if="row.cached" size="tiny" :bordered="false" type="info">{{ t('task.checksum-cached') }}</NTag>
             <NButton
               class="checksum-copy"
               size="tiny"
@@ -490,7 +405,127 @@ onBeforeUnmount(() => {
             </NButton>
           </div>
         </div>
-      </div>
+
+        <div class="checksum-actions">
+          <NButton size="small" secondary :disabled="digestRows.length === 0" @click="exportDigest">
+            <template #icon>
+              <NIcon><DocumentTextOutline /></NIcon>
+            </template>
+            {{ t('task.checksum-export') }}
+          </NButton>
+        </div>
+
+        <div class="checksum-section">
+          <div class="checksum-section-heading">
+            <NIcon :size="16"><ShieldCheckmarkOutline /></NIcon>
+            <span>{{ t('task.checksum-github-title') }}</span>
+            <NButton
+              size="tiny"
+              quaternary
+              :loading="githubState === 'loading'"
+              :aria-label="t('task.checksum-github-refresh')"
+              @click="loadGitHubDigest"
+            >
+              <template #icon>
+                <NIcon><RefreshOutline /></NIcon>
+              </template>
+            </NButton>
+          </div>
+          <div v-if="githubState === 'loading'" class="checksum-muted">{{ t('task.checksum-github-loading') }}</div>
+          <div v-else-if="githubState === 'found' && githubDigest" class="github-result">
+            <code class="checksum-value technical-text-wrap">
+              {{ rowLabel(githubDigest.algorithm) }}:{{ githubDigest.digest }}
+            </code>
+            <NTag :type="githubMatches ? 'success' : 'error'" size="small" :bordered="false">
+              {{ githubMatches ? t('task.checksum-match') : t('task.checksum-mismatch') }}
+            </NTag>
+          </div>
+          <div v-else-if="githubState === 'error'" class="checksum-muted checksum-muted--error">
+            {{ t('task.checksum-github-unavailable') }}
+          </div>
+          <div v-else class="checksum-muted">{{ t('task.checksum-github-none') }}</div>
+        </div>
+
+        <div v-if="catalogEnabled" class="checksum-section">
+          <div class="checksum-section-heading">
+            <NIcon :size="16"><CloudDownloadOutline /></NIcon>
+            <span>{{ t('task.checksum-online-title') }}</span>
+          </div>
+          <div v-if="onlineState === 'loading'" class="checksum-muted">{{ t('task.checksum-online-loading') }}</div>
+          <div v-else-if="onlineState === 'error'" class="checksum-muted checksum-muted--error">
+            {{ t('task.checksum-online-unavailable') }}
+          </div>
+          <div v-else-if="knownEntries.length === 0" class="checksum-muted">{{ t('task.checksum-online-none') }}</div>
+          <div v-for="(entry, index) in knownEntries" :key="`${entry.source}-${index}`" class="github-result">
+            <NTag size="small" :bordered="false" type="success">{{ entry.source }}</NTag>
+            <span class="checksum-muted">
+              {{ t('task.checksum-online-found', { name: entry.fileName || '—' }) }}
+            </span>
+          </div>
+        </div>
+
+        <div class="checksum-expected">
+          <div class="checksum-section-heading">{{ t('task.checksum-expected') }}</div>
+          <div class="checksum-expected-input">
+            <NInput
+              v-model:value="expected"
+              clearable
+              :placeholder="t('task.checksum-expected-placeholder')"
+              :status="expectedInvalid ? 'error' : undefined"
+            />
+            <NTag
+              v-if="expectedValue && !expectedInvalid"
+              :type="expectedMatches ? 'success' : 'error'"
+              size="small"
+              :bordered="false"
+            >
+              {{ expectedMatches ? t('task.checksum-match') : t('task.checksum-mismatch') }}
+            </NTag>
+          </div>
+          <div v-if="expectedInvalid" class="checksum-muted checksum-muted--error">
+            {{ t('task.checksum-expected-invalid') }}
+          </div>
+        </div>
+
+        <div v-if="showFileList" class="checksum-section">
+          <div class="checksum-section-heading">{{ t('task.checksum-files-title') }}</div>
+          <div v-for="file in torrentFiles" :key="file.path" class="checksum-file-row">
+            <div class="checksum-file-row-head">
+              <span class="checksum-file-row-name technical-text-wrap">
+                {{ file.path.split(/[\\/]/).pop() || file.path }}
+              </span>
+              <NButton
+                size="tiny"
+                quaternary
+                :loading="fileStates[file.path]?.computing"
+                :disabled="!canVerify || fileStates[file.path]?.computing"
+                @click="calculateFile(file.path)"
+              >
+                {{ t('task.checksum-files-calculate') }}
+              </NButton>
+            </div>
+            <div v-if="fileStates[file.path]?.error" class="checksum-muted checksum-muted--error">
+              {{ fileStates[file.path]?.error }}
+            </div>
+            <div v-for="row in fileStateRows(file.path)" :key="row.key" class="checksum-row checksum-row--nested">
+              <span class="checksum-algorithm">{{ row.label }}</span>
+              <code class="checksum-value technical-text-wrap">{{ row.value }}</code>
+              <NButton
+                class="checksum-copy"
+                size="tiny"
+                quaternary
+                :aria-label="t('task.checksum-copy', { algorithm: row.label })"
+                @click="copyDigest(row.value, row.label)"
+              >
+                <template #icon>
+                  <NIcon><CopyOutline /></NIcon>
+                </template>
+              </NButton>
+            </div>
+          </div>
+        </div>
+      </template>
+      <div v-else class="checksum-muted">{{ t('task.checksum-ready') }}</div>
     </template>
   </div>
 </template>
@@ -512,6 +547,32 @@ onBeforeUnmount(() => {
   border: 1px solid var(--m3-outline-variant);
   border-radius: var(--radius-sm);
   background: var(--m3-surface-container-low);
+}
+.checksum-blocked {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px dashed var(--m3-outline);
+  border-radius: var(--radius-sm);
+  background: var(--m3-surface-container-low);
+  color: var(--m3-on-surface-variant);
+}
+.checksum-blocked :deep(.n-icon) {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--m3-primary);
+}
+.checksum-blocked-copy {
+  min-width: 0;
+}
+.checksum-blocked-title {
+  font-weight: 600;
+  color: var(--m3-on-surface);
+}
+.checksum-blocked-hint {
+  margin-top: 2px;
+  font-size: var(--font-size-sm);
 }
 .checksum-file-card :deep(.n-button),
 .checksum-error :deep(.n-button) {

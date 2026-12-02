@@ -3,6 +3,8 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   calcProgress,
   getTaskCompletedLength,
+  isTaskFullyDownloaded,
+  canVerifyChecksum,
   getTaskName,
   isBtMetadataTask,
   checkTaskIsBT,
@@ -104,6 +106,63 @@ describe('getTaskCompletedLength', () => {
 
     expect(getTaskCompletedLength(httpTask)).toBe(200)
     expect(getTaskCompletedLength(btTask)).toBe(300)
+  })
+})
+
+describe('checksum readiness', () => {
+  it('allows complete tasks even when lengths are unavailable', () => {
+    const task = createMockTask({ status: 'complete', totalLength: '0', completedLength: '0' })
+    expect(isTaskFullyDownloaded(task)).toBe(true)
+    expect(canVerifyChecksum(task)).toBe(true)
+  })
+
+  it('blocks partially downloaded active tasks', () => {
+    const task = createMockTask({ status: 'active', totalLength: '1000', completedLength: '500' })
+    expect(isTaskFullyDownloaded(task)).toBe(false)
+    expect(canVerifyChecksum(task)).toBe(false)
+  })
+
+  it('allows active tasks once every selected byte is on disk', () => {
+    const task = createMockTask({ status: 'active', totalLength: '1000', completedLength: '1000' })
+    expect(isTaskFullyDownloaded(task)).toBe(true)
+    expect(canVerifyChecksum(task)).toBe(true)
+  })
+
+  it('allows paused seeding tasks with complete bytes', () => {
+    const task = createMockTask({
+      status: 'paused',
+      totalLength: '1000',
+      completedLength: '1000',
+      bittorrent: { info: { name: 'sample.iso' } },
+      seeder: 'true',
+    })
+    expect(isTaskFullyDownloaded(task)).toBe(true)
+    expect(canVerifyChecksum(task)).toBe(true)
+  })
+
+  it('allows removed tasks only when the file was fully downloaded', () => {
+    const partial = createMockTask({ status: 'removed', totalLength: '1000', completedLength: '500' })
+    const complete = createMockTask({ status: 'removed', totalLength: '1000', completedLength: '1000' })
+    expect(canVerifyChecksum(partial)).toBe(false)
+    expect(canVerifyChecksum(complete)).toBe(true)
+  })
+
+  it('blocks tasks whose total length is still unknown', () => {
+    const task = createMockTask({ status: 'active', totalLength: '0', completedLength: '0' })
+    expect(isTaskFullyDownloaded(task)).toBe(false)
+    expect(canVerifyChecksum(task)).toBe(false)
+  })
+
+  it('allows live seeding even when completedLength lags behind', () => {
+    const task = createMockTask({
+      status: 'active',
+      totalLength: '1000',
+      completedLength: '0',
+      bittorrent: { info: { name: 'sample.iso' } },
+      seeder: 'true',
+    })
+    expect(isTaskFullyDownloaded(task)).toBe(false)
+    expect(canVerifyChecksum(task)).toBe(true)
   })
 })
 

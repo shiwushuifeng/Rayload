@@ -23,6 +23,14 @@ export const getTaskCompletedLength = (task: Aria2Task): number => {
   return parseLength(task.completedLength)
 }
 
+/** True when every selected byte of the task is already on disk (including seeding tasks). */
+export const isTaskFullyDownloaded = (task: Aria2Task): boolean => {
+  if (task.status === 'complete') return true
+  const total = parseLength(task.totalLength)
+  const completed = getTaskCompletedLength(task)
+  return total > 0 && completed >= total
+}
+
 const getFileNameFromFile = (file?: Aria2File): string => {
   if (!file) return ''
   const { path } = file
@@ -126,6 +134,11 @@ export const getTaskSharingTime = (task: Aria2Task): number => {
 /** Returns true if the task is actively sharing completed content. */
 export const checkTaskIsSharing = (task: Aria2Task): boolean => {
   return getTaskSharingPhase(task) === 'active'
+}
+
+/** Checksums are only meaningful once every selected byte is on disk. */
+export const canVerifyChecksum = (task: Aria2Task): boolean => {
+  return isTaskFullyDownloaded(task) || checkTaskIsSharing(task)
 }
 
 export const getSharingActionLabelKey = (kind: TaskSharingKind, action: 'pause' | 'resume' | 'finish'): I18nKey => {
