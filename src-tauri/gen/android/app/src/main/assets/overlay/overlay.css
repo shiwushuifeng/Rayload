@@ -90,7 +90,7 @@ body.expanded .orb {
   }
 }
 
-/* ── Circular Speed Orb (mirrors FloatWindow.vue, opaque) ───────── */
+/* ── Oval Speed Pill (mirrors Speedometer.vue pill, solid opaque) ─ */
 
 .orb {
   --orb-accent: var(--m3-primary);
@@ -98,12 +98,14 @@ body.expanded .orb {
   top: 50%;
   left: 50%;
   z-index: 20;
-  display: grid;
-  width: 56px;
-  height: 56px;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100px;
+  height: 44px;
+  padding: 0 12px;
   border: 1px solid var(--m3-outline-variant);
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--m3-surface-container);
   color: var(--m3-on-surface);
   box-shadow:
@@ -123,7 +125,11 @@ body.expanded .orb {
 
 .orb:active {
   cursor: grabbing;
-  transform: translate(-50%, -50%) scale(0.95);
+  transform: translate(-50%, -50%) scale(0.96);
+}
+
+.orb--idle {
+  --orb-accent: var(--m3-outline);
 }
 
 .orb--paused {
@@ -152,10 +158,10 @@ body.expanded .orb {
   height: 0;
   background: linear-gradient(
     0deg,
-    color-mix(in srgb, var(--orb-accent) 32%, var(--m3-surface-container)),
-    color-mix(in srgb, var(--orb-accent) 14%, var(--m3-surface-container))
+    color-mix(in srgb, var(--orb-accent) 28%, var(--m3-surface-container)),
+    color-mix(in srgb, var(--orb-accent) 12%, var(--m3-surface-container))
   );
-  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--orb-accent) 65%, transparent);
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--orb-accent) 60%, transparent);
   transition:
     height 0.35s cubic-bezier(0.2, 0, 0, 1),
     background 0.24s ease;
@@ -170,7 +176,7 @@ body.expanded .orb {
   background: linear-gradient(
     0deg,
     transparent,
-    color-mix(in srgb, var(--orb-accent) 30%, var(--m3-surface-container)),
+    color-mix(in srgb, var(--orb-accent) 28%, var(--m3-surface-container)),
     transparent
   );
   box-shadow: none;
@@ -188,78 +194,62 @@ body.expanded .orb {
 
 .orb-face {
   position: relative;
-  grid-area: 1 / 1;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  line-height: 1;
-  pointer-events: none;
-}
-
-.orb-logo {
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  color: var(--m3-primary);
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
-.orb-logo svg {
+.orb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  color: var(--orb-accent);
+}
+
+.orb-glyph {
   width: 100%;
   height: 100%;
 }
 
-.orb-speed,
-.orb-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-}
-
-.orb-speed[hidden],
-.orb-state[hidden],
-.orb-logo[hidden],
-.orb-sign[hidden] {
+.orb-glyph[hidden],
+.orb-speed-unit[hidden] {
   display: none;
 }
 
-.orb-speed-value {
-  color: var(--m3-on-surface);
-  font-size: 14px;
-  font-weight: 700;
+.orb-readout {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--orb-accent);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 
-.orb-speed-value[data-length='5'] {
-  font-size: 12.5px;
+.orb--idle .orb-readout,
+.orb--paused .orb-readout {
+  color: var(--m3-on-surface-variant);
+}
+
+.orb-speed-value {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
 }
 
 .orb-speed-unit {
-  color: var(--m3-on-surface-variant);
-  font-size: 9.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.orb-sign {
-  width: 18px;
-  height: 18px;
-  color: var(--orb-accent);
-}
-
-.orb--paused .orb-sign {
-  color: var(--m3-on-surface-variant);
-}
-
-.orb-percent {
-  color: var(--m3-on-surface-variant);
+  margin-left: 1px;
   font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-style: normal;
+  font-weight: 500;
+  opacity: 0.72;
 }
 
 /* ── Panel (mirrors Speedometer.vue) ─────────────────────────────── */

@@ -11,14 +11,12 @@
   const orb = document.getElementById('orb')
   const orbFill = document.getElementById('orbFill')
   const orbFillLevel = document.getElementById('orbFillLevel')
-  const orbLogo = document.getElementById('orbLogo')
-  const orbSpeed = document.getElementById('orbSpeed')
-  const orbSpeedValue = document.getElementById('orbSpeedValue')
-  const orbSpeedUnit = document.getElementById('orbSpeedUnit')
-  const orbState = document.getElementById('orbState')
+  const orbDownIcon = document.getElementById('orbDownIcon')
+  const orbUpIcon = document.getElementById('orbUpIcon')
   const orbPauseIcon = document.getElementById('orbPauseIcon')
   const orbWaitIcon = document.getElementById('orbWaitIcon')
-  const orbPercent = document.getElementById('orbPercent')
+  const orbSpeedValue = document.getElementById('orbSpeedValue')
+  const orbSpeedUnit = document.getElementById('orbSpeedUnit')
   const panel = document.getElementById('panel')
   const taskProgress = document.getElementById('taskProgress')
   const taskList = document.getElementById('taskList')
@@ -144,12 +142,6 @@
     return labels().idle
   }
 
-  function formatOrbSpeed(bytes) {
-    const [value, unit] = bytesToParts(bytes)
-    const rounded = value >= 100 || unit === 'B' ? String(Math.round(value)) : value.toFixed(1)
-    return { value: rounded, unit: `${unit}/s` }
-  }
-
   function renderOrb(data, down, up, active, count, progress) {
     const isSeeding = active && down === 0 && up > 0
     const kind = active
@@ -176,23 +168,26 @@
       orbFillLevel.style.height = `${Math.max(0, Math.min(100, progress))}%`
     }
 
-    const showSpeed = kind === 'downloading' || kind === 'seeding'
-    const showState = kind === 'paused' || kind === 'waiting'
-    orbLogo.hidden = kind !== 'idle'
-    orbSpeed.hidden = !showSpeed
-    orbState.hidden = !showState
+    orbDownIcon.hidden = kind !== 'downloading' && kind !== 'idle'
+    orbUpIcon.hidden = kind !== 'seeding'
+    orbPauseIcon.hidden = kind !== 'paused'
+    orbWaitIcon.hidden = kind !== 'waiting'
 
-    if (showSpeed) {
-      const formatted = formatOrbSpeed(kind === 'seeding' ? up : down)
-      const unitText = kind === 'seeding' ? `↑ ${formatted.unit}` : formatted.unit
-      if (orbSpeedValue.textContent !== formatted.value) orbSpeedValue.textContent = formatted.value
-      orbSpeedValue.dataset.length = String(formatted.value.length)
-      if (orbSpeedUnit.textContent !== unitText) orbSpeedUnit.textContent = unitText
-    } else if (showState) {
-      orbPauseIcon.hidden = kind !== 'paused'
-      orbWaitIcon.hidden = kind !== 'waiting'
-      const pctText = progress > 0 ? `${Math.round(progress)}%` : ''
-      if (orbPercent.textContent !== pctText) orbPercent.textContent = pctText
+    if (kind === 'downloading' || kind === 'idle') {
+      const valueText = formatSpeed(down)
+      if (orbSpeedValue.textContent !== valueText) orbSpeedValue.textContent = valueText
+      orbSpeedUnit.hidden = false
+      if (orbSpeedUnit.textContent !== '/s') orbSpeedUnit.textContent = '/s'
+    } else if (kind === 'seeding') {
+      const valueText = formatSpeed(up)
+      if (orbSpeedValue.textContent !== valueText) orbSpeedValue.textContent = valueText
+      orbSpeedUnit.hidden = false
+      if (orbSpeedUnit.textContent !== '/s') orbSpeedUnit.textContent = '/s'
+    } else {
+      const pctText = progress > 0 ? `${Math.round(progress)}%` : formatSpeed(0)
+      if (orbSpeedValue.textContent !== pctText) orbSpeedValue.textContent = pctText
+      orbSpeedUnit.hidden = progress > 0
+      if (progress <= 0 && orbSpeedUnit.textContent !== '/s') orbSpeedUnit.textContent = '/s'
     }
   }
 

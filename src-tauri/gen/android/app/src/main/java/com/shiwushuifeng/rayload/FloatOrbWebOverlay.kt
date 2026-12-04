@@ -57,16 +57,17 @@ class FloatOrbWebOverlay(
   private var expanded = false
   private var savedX = 0
   private var savedY = 0
-  // 56dp circular speed orb + 6dp shadow padding on each side.
-  private val orbWindowSize = dp(68f).toInt()
+  // 100dp x 44dp solid oval speed pill + 6dp shadow padding on each side.
+  private val orbWindowWidth = dp(112f).toInt()
+  private val orbWindowHeight = dp(56f).toInt()
 
   fun show(): Boolean {
     if (webView != null) return true
     if (!Settings.canDrawOverlays(context)) return false
 
     val (screenWidth, screenHeight) = screenSize()
-    val width = orbWindowSize
-    val height = orbWindowSize
+    val width = orbWindowWidth
+    val height = orbWindowHeight
     val initialX = (screenWidth - width - dp(12f).toInt()).coerceAtLeast(0)
     val initialY = ((screenHeight - height) / 2).coerceAtLeast(0)
 
@@ -128,8 +129,8 @@ class FloatOrbWebOverlay(
     val view = webView ?: return
     val (screenWidth, screenHeight) = screenSize()
     if (expanded) {
-      savedX = savedX.coerceIn(0, (screenWidth - orbWindowSize).coerceAtLeast(0))
-      savedY = savedY.coerceIn(0, (screenHeight - orbWindowSize).coerceAtLeast(0))
+      savedX = savedX.coerceIn(0, (screenWidth - orbWindowWidth).coerceAtLeast(0))
+      savedY = savedY.coerceIn(0, (screenHeight - orbWindowHeight).coerceAtLeast(0))
       layout.width = screenWidth
       layout.height = screenHeight
       layout.x = 0
@@ -137,8 +138,8 @@ class FloatOrbWebOverlay(
       runCatching { windowManager.updateViewLayout(view, layout) }
       return
     }
-    layout.width = orbWindowSize
-    layout.height = orbWindowSize
+    layout.width = orbWindowWidth
+    layout.height = orbWindowHeight
     layout.x = layout.x.coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
     layout.y = layout.y.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     runCatching { windowManager.updateViewLayout(view, layout) }
@@ -216,8 +217,8 @@ class FloatOrbWebOverlay(
       layout.x = 0
       layout.y = 0
     } else {
-      layout.width = orbWindowSize
-      layout.height = orbWindowSize
+      layout.width = orbWindowWidth
+      layout.height = orbWindowHeight
       layout.x = savedX.coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
       layout.y = savedY.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     }
@@ -331,7 +332,7 @@ class FloatOrbWebOverlay(
     val pillWidth = dp(8f).toInt().coerceAtLeast(1)
     val pillHeight = dp(36f).toInt().coerceAtLeast(1)
     val x = if (hiddenSide < 0) 0 else (screenWidth - touchWidth).coerceAtLeast(0)
-    val y = (hiddenY + orbWindowSize / 2 - touchHeight / 2)
+    val y = (hiddenY + orbWindowHeight / 2 - touchHeight / 2)
       .coerceIn(0, (screenHeight - touchHeight).coerceAtLeast(0))
     val radius = dp(4f)
     val radii = if (hiddenSide < 0) {
@@ -378,7 +379,7 @@ class FloatOrbWebOverlay(
     val layout = handleParams ?: return
     val (screenWidth, screenHeight) = screenSize()
     layout.x = if (hiddenSide < 0) 0 else (screenWidth - layout.width).coerceAtLeast(0)
-    layout.y = (hiddenY + orbWindowSize / 2 - layout.height / 2)
+    layout.y = (hiddenY + orbWindowHeight / 2 - layout.height / 2)
       .coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     runCatching { windowManager.updateViewLayout(handle, layout) }
     updateGestureExclusion(handle, layout.width, layout.height)
@@ -398,10 +399,10 @@ class FloatOrbWebOverlay(
     removeHandle()
     val (screenWidth, screenHeight) = screenSize()
     val inset = dp(8f).toInt()
-    layout.width = orbWindowSize
-    layout.height = orbWindowSize
-    layout.x = if (hiddenSide < 0) inset else (screenWidth - orbWindowSize - inset).coerceAtLeast(0)
-    layout.y = hiddenY.coerceIn(0, (screenHeight - orbWindowSize).coerceAtLeast(0))
+    layout.width = orbWindowWidth
+    layout.height = orbWindowHeight
+    layout.x = if (hiddenSide < 0) inset else (screenWidth - orbWindowWidth - inset).coerceAtLeast(0)
+    layout.y = hiddenY.coerceIn(0, (screenHeight - orbWindowHeight).coerceAtLeast(0))
     hiddenToEdge = false
     hiddenSide = 0
     dragSessionActive = false
@@ -410,7 +411,7 @@ class FloatOrbWebOverlay(
     runCatching {
       if (view.parent == null) windowManager.addView(view, layout) else windowManager.updateViewLayout(view, layout)
     }
-    updateGestureExclusion(view, orbWindowSize, orbWindowSize)
+    updateGestureExclusion(view, orbWindowWidth, orbWindowHeight)
     view.post {
       view.evaluateJavascript("window.__rayloadRestore && window.__rayloadRestore()", null)
     }

@@ -104,26 +104,25 @@
         <span class="orb-fill-level" id="orbFillLevel"></span>
       </span>
       <span class="orb-face">
-        <span class="orb-logo" id="orbLogo" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 14v32M12 36l10 10 10-10" />
-            <path d="M42 50V18M32 28l10-10 10 10" opacity="0.55" />
+        <span class="orb-icon" aria-hidden="true">
+          <svg class="orb-glyph orb-glyph--down" id="orbDownIcon" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M256 80v336M128 288l128 128 128-128" />
           </svg>
-        </span>
-        <span class="orb-speed" id="orbSpeed" hidden>
-          <span class="orb-speed-value" id="orbSpeedValue">0</span>
-          <span class="orb-speed-unit" id="orbSpeedUnit">B/s</span>
-        </span>
-        <span class="orb-state" id="orbState" hidden>
-          <svg class="orb-sign orb-sign--pause" id="orbPauseIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <svg class="orb-glyph orb-glyph--up" id="orbUpIcon" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <path d="M256 432V96M128 224l128-128 128 128" />
+          </svg>
+          <svg class="orb-glyph orb-glyph--pause" id="orbPauseIcon" viewBox="0 0 24 24" fill="currentColor" hidden>
             <rect x="6" y="5" width="4" height="14" rx="1.5" />
             <rect x="14" y="5" width="4" height="14" rx="1.5" />
           </svg>
-          <svg class="orb-sign orb-sign--wait" id="orbWaitIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+          <svg class="orb-glyph orb-glyph--wait" id="orbWaitIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" hidden>
             <circle cx="12" cy="12" r="8" />
             <path d="M12 8v4l2.5 2" />
           </svg>
-          <span class="orb-percent" id="orbPercent"></span>
+        </span>
+        <span class="orb-readout">
+          <span class="orb-speed-value" id="orbSpeedValue">0 B</span>
+          <em class="orb-speed-unit" id="orbSpeedUnit">/s</em>
         </span>
       </span>
     </button>
