@@ -32,6 +32,7 @@ interface RayloadNativeBridge {
   setFloatOrbPanelScale(scale: number): boolean
   floatOrbTheme(): string
   setFloatOrbTheme(color: string): boolean
+  setFloatOrbPalette?(raw: string): boolean
   setEngineCredentials(port: number, secret: string): void
   setEnginePaused(paused: boolean): void
   setEngineNotificationQuiet(quiet: boolean): void
@@ -209,13 +210,13 @@ export function setAndroidFloatOrbOptions(options: AndroidFloatOrbOptions): bool
   }
 }
 
-/** Panel scale, clamped by the native side. */
+/** Panel scale, clamped by the native side (defaults to 100%). */
 export function readAndroidFloatOrbPanelScale(): number {
   try {
     const scale = getRayloadNativeBridge()?.floatOrbPanelScale()
-    return typeof scale === 'number' && Number.isFinite(scale) ? Math.min(1, Math.max(0.6, scale)) : 0.75
+    return typeof scale === 'number' && Number.isFinite(scale) ? Math.min(1, Math.max(0.6, scale)) : 1
   } catch {
-    return 0.75
+    return 1
   }
 }
 
@@ -231,6 +232,15 @@ export function setAndroidFloatOrbPanelScale(scale: number): boolean {
 export function syncAndroidFloatOrbTheme(color: string): boolean {
   try {
     return getRayloadNativeBridge()?.setFloatOrbTheme(color) ?? false
+  } catch {
+    return false
+  }
+}
+
+/** Mirrors the full M3 light/dark surface and accent palette into the native overlay. */
+export function syncAndroidFloatOrbPalette(palette: Record<string, string>): boolean {
+  try {
+    return getRayloadNativeBridge()?.setFloatOrbPalette?.(JSON.stringify(palette)) ?? false
   } catch {
     return false
   }

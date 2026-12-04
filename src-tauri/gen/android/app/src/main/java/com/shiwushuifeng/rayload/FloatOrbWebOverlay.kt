@@ -23,12 +23,11 @@ import org.json.JSONArray
 import kotlin.math.abs
 
 /**
- * Floating Speedometer overlay rendered by a tiny WebView page.
+ * Floating Speedometer overlay rendered by a lightweight WebView page.
  *
- * The page mirrors the in-app Speedometer capsule and its second page instead
- * of hand-drawing the widget with Canvas. It is loaded from
- * `assets/overlay/index.html` and talks to the service through the
- * `RayloadOverlay` JavaScript bridge.
+ * Mirrors the in-app v1.0.1 Speedometer capsule, its 100dp edge-docked speed
+ * chip, a solid opaque edge handle, and a centered status panel. Loaded from
+ * `assets/overlay/index.html` and driven through the `RayloadOverlay` bridge.
  */
 class FloatOrbWebOverlay(
   private val context: Context,
@@ -53,22 +52,27 @@ class FloatOrbWebOverlay(
   private var hiddenY = 0
   private var dragOutward = 0
   private var dragStartedAtEdge = false
+  private var dragStartedCollapsed = false
   private var dragSessionActive = false
+  private var collapsed = false
+  private var collapsedSide = 0
+  private var fullWidth = 0
   private var expanded = false
   private var savedX = 0
   private var savedY = 0
-  // 100dp x 44dp solid oval speed pill + 6dp shadow padding on each side.
-  private val orbWindowWidth = dp(112f).toInt()
-  private val orbWindowHeight = dp(56f).toInt()
+  private var savedWidth = 0
+  private var savedHeight = 0
+  private var baseWidth = dp(112f).toInt()
+  private var baseHeight = dp(46f).toInt()
 
   fun show(): Boolean {
     if (webView != null) return true
     if (!Settings.canDrawOverlays(context)) return false
 
     val (screenWidth, screenHeight) = screenSize()
-    val width = orbWindowWidth
-    val height = orbWindowHeight
-    val initialX = (screenWidth - width - dp(12f).toInt()).coerceAtLeast(0)
+    val width = baseWidth
+    val height = baseHeight
+    val initialX = (screenWidth - width - dp(16f).toInt()).coerceAtLeast(0)
     val initialY = ((screenHeight - height) / 2).coerceAtLeast(0)
 
     val view = createWebView()
@@ -101,7 +105,11 @@ class FloatOrbWebOverlay(
     hiddenSide = 0
     dragOutward = 0
     dragStartedAtEdge = false
+    dragStartedCollapsed = false
     dragSessionActive = false
+    collapsed = false
+    collapsedSide = 0
+    fullWidth = 0
     runCatching { windowManager.removeView(view) }
     runCatching {
       view.removeJavascriptInterface("RayloadOverlay")
@@ -129,8 +137,10 @@ class FloatOrbWebOverlay(
     val view = webView ?: return
     val (screenWidth, screenHeight) = screenSize()
     if (expanded) {
-      savedX = savedX.coerceIn(0, (screenWidth - orbWindowWidth).coerceAtLeast(0))
-      savedY = savedY.coerceIn(0, (screenHeight - orbWindowHeight).coerceAtLeast(0))
+      val restoreWidth = if (savedWidth > 0) savedWidth else baseWidth
+      val restoreHeight = if (savedHeight > 0) savedHeight else baseHeight
+      savedX = savedX.coerceIn(0, (screenWidth - restoreWidth).coerceAtLeast(0))
+      savedY = savedY.coerceIn(0, (screenHeight - restoreHeight).coerceAtLeast(0))
       layout.width = screenWidth
       layout.height = screenHeight
       layout.x = 0
@@ -138,10 +148,15 @@ class FloatOrbWebOverlay(
       runCatching { windowManager.updateViewLayout(view, layout) }
       return
     }
-    layout.width = orbWindowWidth
-    layout.height = orbWindowHeight
-    layout.x = layout.x.coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
-    layout.y = layout.y.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
+    if (collapsed) {
+      layout.width = dp(100f).toInt()
+      layout.height = baseHeight
+      layout.x = if (collapsedSide < 0) 0 else (screenWidth - layout.width).coerceAtLeast(0)
+      layout.y = layout.y.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
+    } else {
+      layout.x = layout.x.coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
+      layout.y = layout.y.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
+    }
     runCatching { windowManager.updateViewLayout(view, layout) }
     updateGestureExclusion(view, layout.width, layout.height)
   }
@@ -200,8 +215,22 @@ class FloatOrbWebOverlay(
     }
 
   private fun applySize(widthCss: Float, heightCss: Float) {
-    // The circular speed orb uses a fixed square window; ignore dynamic size hints.
-    val _unused = widthCss + heightCss
+    if (expanded || collapsed) return
+    val view = webView ?: return
+    val layout = params ?: return
+    val (screenWidth, screenHeight) = screenSize()
+    val width = (widthCss * density).toInt().coerceIn(dp(76f).toInt(), screenWidth)
+    val height = (heightCss * density).toInt().coerceIn(dp(46f).toInt(), screenHeight)
+    if (width == layout.width && height == layout.height) return
+    val right = layout.x + layout.width
+    layout.width = width
+    layout.height = height
+    layout.x = (right - width).coerceIn(0, (screenWidth - width).coerceAtLeast(0))
+    layout.y = layout.y.coerceIn(0, (screenHeight - height).coerceAtLeast(0))
+    baseWidth = width
+    baseHeight = height
+    runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, width, height)
   }
 
   private fun setExpanded(value: Boolean) {
@@ -212,13 +241,15 @@ class FloatOrbWebOverlay(
     if (value) {
       savedX = layout.x
       savedY = layout.y
+      savedWidth = layout.width
+      savedHeight = layout.height
       layout.width = screenWidth
       layout.height = screenHeight
       layout.x = 0
       layout.y = 0
     } else {
-      layout.width = orbWindowWidth
-      layout.height = orbWindowHeight
+      layout.width = if (savedWidth > 0) savedWidth else baseWidth
+      layout.height = if (savedHeight > 0) savedHeight else baseHeight
       layout.x = savedX.coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
       layout.y = savedY.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     }
@@ -256,11 +287,13 @@ class FloatOrbWebOverlay(
     if (expanded || hiddenToEdge || dragSessionActive) return
     val layout = params ?: return
     val (screenWidth, _) = screenSize()
-    val edge = dp(4f).toInt()
+    val edge = dp(2f).toInt()
     dragSessionActive = true
     dragOutward = 0
-    dragStartedAtEdge =
-      layout.x <= edge || layout.x + layout.width >= screenWidth - edge
+    dragStartedCollapsed = collapsed
+    dragStartedAtEdge = collapsed ||
+      layout.x <= edge ||
+      layout.x + layout.width >= screenWidth - edge
   }
 
   private fun dragBy(dxCss: Float, dyCss: Float) {
@@ -270,6 +303,14 @@ class FloatOrbWebOverlay(
     if (!dragSessionActive) beginDrag()
     val (screenWidth, screenHeight) = screenSize()
     val dx = (dxCss * density).toInt()
+    if (collapsed) {
+      val outward = (collapsedSide < 0 && dx < 0) || (collapsedSide > 0 && dx > 0)
+      if (outward) {
+        dragOutward += abs(dx)
+        return
+      }
+      expandCollapsed()
+    }
     val threshold = dp(20f).toInt()
     val atLeft = layout.x <= threshold
     val atRight = layout.x + layout.width >= screenWidth - threshold
@@ -296,29 +337,82 @@ class FloatOrbWebOverlay(
       else -> 0
     }
     val outward = dragOutward
-    val startedAtEdge = dragStartedAtEdge
+    val startedCollapsed = dragStartedCollapsed
+    val wasCollapsed = collapsed
     dragOutward = 0
     dragSessionActive = false
     dragStartedAtEdge = false
-    if (startedAtEdge && side != 0 && outward >= dp(24f).toInt()) {
-      hideToEdge(side)
+    dragStartedCollapsed = false
+    if (startedCollapsed && wasCollapsed && outward >= dp(24f).toInt()) {
+      hideToEdge(collapsedSide)
       return
     }
-    snapToEdge()
+    if (wasCollapsed) return
+    if (side != 0) {
+      collapseToEdge(side)
+    } else {
+      snapToEdge()
+    }
+  }
+
+  private fun collapseToEdge(side: Int) {
+    if (expanded || hiddenToEdge) return
+    val view = webView ?: return
+    val layout = params ?: return
+    val (screenWidth, _) = screenSize()
+    if (!collapsed) {
+      fullWidth = if (layout.width > 0) layout.width else baseWidth
+      collapsed = true
+    }
+    collapsedSide = side
+    val width = dp(100f).toInt()
+    layout.width = width
+    layout.height = baseHeight
+    layout.x = if (side < 0) 0 else (screenWidth - width).coerceAtLeast(0)
+    runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, width, baseHeight)
+    view.post {
+      view.evaluateJavascript(
+        "window.__rayloadSetCollapsed && window.__rayloadSetCollapsed(true,'${if (side < 0) "left" else "right"}')",
+        null,
+      )
+    }
+  }
+
+  private fun expandCollapsed() {
+    if (!collapsed) return
+    val view = webView ?: return
+    val layout = params ?: return
+    val (screenWidth, _) = screenSize()
+    val width = if (fullWidth > 0) fullWidth else baseWidth
+    layout.width = width
+    layout.x = if (collapsedSide < 0) 0 else (screenWidth - width).coerceAtLeast(0)
+    collapsed = false
+    runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, width, layout.height)
+    view.post {
+      view.evaluateJavascript(
+        "window.__rayloadSetCollapsed && window.__rayloadSetCollapsed(false,'left')",
+        null,
+      )
+    }
   }
 
   /**
-   * Collapses the speed orb into a solid edge handle. The WebView is detached
-   * and paused so restoring is instant without burning CPU while hidden.
+   * Collapses the docked speed chip into a solid opaque edge handle. The
+   * WebView is detached and paused so restoring is instant without burning CPU.
    */
   private fun hideToEdge(side: Int) {
     if (hiddenToEdge) return
     val view = webView ?: return
     val layout = params ?: return
     collapse()
+    val actualSide = if (collapsed && collapsedSide != 0) collapsedSide else side
     hiddenY = layout.y
-    hiddenSide = side
+    hiddenSide = actualSide
     hiddenToEdge = true
+    collapsed = false
+    collapsedSide = 0
     runCatching { windowManager.removeView(view) }
     runCatching { view.onPause() }
     showHandle()
@@ -332,7 +426,7 @@ class FloatOrbWebOverlay(
     val pillWidth = dp(8f).toInt().coerceAtLeast(1)
     val pillHeight = dp(36f).toInt().coerceAtLeast(1)
     val x = if (hiddenSide < 0) 0 else (screenWidth - touchWidth).coerceAtLeast(0)
-    val y = (hiddenY + orbWindowHeight / 2 - touchHeight / 2)
+    val y = (hiddenY + baseHeight / 2 - touchHeight / 2)
       .coerceIn(0, (screenHeight - touchHeight).coerceAtLeast(0))
     val radius = dp(4f)
     val radii = if (hiddenSide < 0) {
@@ -379,7 +473,7 @@ class FloatOrbWebOverlay(
     val layout = handleParams ?: return
     val (screenWidth, screenHeight) = screenSize()
     layout.x = if (hiddenSide < 0) 0 else (screenWidth - layout.width).coerceAtLeast(0)
-    layout.y = (hiddenY + orbWindowHeight / 2 - layout.height / 2)
+    layout.y = (hiddenY + baseHeight / 2 - layout.height / 2)
       .coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     runCatching { windowManager.updateViewLayout(handle, layout) }
     updateGestureExclusion(handle, layout.width, layout.height)
@@ -392,28 +486,38 @@ class FloatOrbWebOverlay(
     runCatching { windowManager.removeView(handle) }
   }
 
+  /** Restores from the edge handle directly into the 100dp edge-docked speed chip. */
   private fun restoreFromEdge() {
     if (!hiddenToEdge) return
     val view = webView ?: return
     val layout = params ?: return
+    val side = if (hiddenSide == 0) 1 else hiddenSide
     removeHandle()
     val (screenWidth, screenHeight) = screenSize()
-    val inset = dp(8f).toInt()
-    layout.width = orbWindowWidth
-    layout.height = orbWindowHeight
-    layout.x = if (hiddenSide < 0) inset else (screenWidth - orbWindowWidth - inset).coerceAtLeast(0)
-    layout.y = hiddenY.coerceIn(0, (screenHeight - orbWindowHeight).coerceAtLeast(0))
+    val chipWidth = dp(100f).toInt()
+    val height = baseHeight
+    layout.width = chipWidth
+    layout.height = height
+    layout.x = if (side < 0) 0 else (screenWidth - chipWidth).coerceAtLeast(0)
+    layout.y = hiddenY.coerceIn(0, (screenHeight - height).coerceAtLeast(0))
     hiddenToEdge = false
     hiddenSide = 0
+    collapsed = true
+    collapsedSide = side
     dragSessionActive = false
     dragStartedAtEdge = false
+    dragStartedCollapsed = false
     runCatching { view.onResume() }
     runCatching {
       if (view.parent == null) windowManager.addView(view, layout) else windowManager.updateViewLayout(view, layout)
     }
-    updateGestureExclusion(view, orbWindowWidth, orbWindowHeight)
+    updateGestureExclusion(view, chipWidth, height)
+    val sideName = if (side < 0) "left" else "right"
     view.post {
-      view.evaluateJavascript("window.__rayloadRestore && window.__rayloadRestore()", null)
+      view.evaluateJavascript(
+        "window.__rayloadSetCollapsed && window.__rayloadSetCollapsed(true,'$sideName')",
+        null,
+      )
     }
   }
 

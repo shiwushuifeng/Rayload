@@ -206,7 +206,7 @@ const floatWindowOptions = computed(() =>
 const floatOrbEnabled = ref(false)
 const floatOrbOverlay = ref<AndroidPermissionStatus>('unavailable')
 const floatOrbOptions = ref<AndroidFloatOrbOptions>({ ...DEFAULT_ANDROID_FLOAT_ORB_OPTIONS })
-const floatOrbPanelScale = ref(0.75)
+const floatOrbPanelScale = ref(1)
 const floatOrbScalePercent = computed({
   get: () => Math.round(floatOrbPanelScale.value * 100),
   set: (percent: number) => updateFloatOrbPanelScale(percent / 100),
@@ -230,6 +230,7 @@ function updateFloatOrbOption(key: FloatOrbOptionKey, value: boolean): void {
 function updateFloatOrbPanelScale(scale: number): void {
   if (!setAndroidFloatOrbPanelScale(scale)) return
   floatOrbPanelScale.value = scale
+  window.dispatchEvent(new CustomEvent('rayload-float-orb-scale-changed'))
 }
 
 function handleFloatOrbToggle(enabled: boolean): void {
@@ -658,8 +659,8 @@ onMounted(async () => {
           </NButton>
         </NFormItem>
 
-        <NCollapse v-if="isAndroid && floatOrbEnabled" class="float-orb-settings">
-          <NCollapseItem :title="t('preferences.float-orb-panel')" name="panel">
+        <NCollapse v-if="isAndroid && (floatOrbEnabled || form.showSpeedometer)" class="float-orb-settings">
+          <NCollapseItem v-if="floatOrbEnabled" :title="t('preferences.float-orb-panel')" name="panel">
             <NFormItem :label="t('preferences.float-orb-show-session')">
               <NSwitch
                 :value="floatOrbOptions.showSession"

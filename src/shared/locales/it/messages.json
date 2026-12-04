@@ -248,7 +248,7 @@
     "float-orb-show-task-list": "Show task list (top 3)",
     "float-orb-size": "Size and appearance",
     "float-orb-scale": "Panel scale",
-    "float-orb-scale-hint": "Changes the overlay panel size only; the in-app Speedometer stays at 100%.",
+    "float-orb-scale-hint": "Applies to both the in-app Speedometer panel and the system floating orb panel.",
     "float-orb-grant": "Allow display over other apps",
     "float-orb-permission-warning": "Allow \"display over other apps\" to show the floating orb.",
     "language": "Lingua",

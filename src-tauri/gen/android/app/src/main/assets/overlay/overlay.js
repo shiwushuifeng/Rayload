@@ -1,22 +1,14 @@
 /* Rayload floating Speedometer overlay.
  *
- * The page is intentionally dependency-free: it is loaded by the native
- * Android WebView outside the Tauri runtime. Android supplies a tiny JS
- * bridge (`RayloadOverlay`) for status, commands, window resizing and drag.
+ * Mirrors the in-app v1.0.1 Speedometer capsule, its 100dp edge-docked speed
+ * chip, and its centered status panel. Loaded by the native Android WebView
+ * outside Tauri and synced with the app's live M3 light/dark palette.
  */
 (function () {
   'use strict'
 
   const bridge = window.RayloadOverlay || null
-  const orb = document.getElementById('orb')
-  const orbFill = document.getElementById('orbFill')
-  const orbFillLevel = document.getElementById('orbFillLevel')
-  const orbDownIcon = document.getElementById('orbDownIcon')
-  const orbUpIcon = document.getElementById('orbUpIcon')
-  const orbPauseIcon = document.getElementById('orbPauseIcon')
-  const orbWaitIcon = document.getElementById('orbWaitIcon')
-  const orbSpeedValue = document.getElementById('orbSpeedValue')
-  const orbSpeedUnit = document.getElementById('orbSpeedUnit')
+  const capsule = document.getElementById('capsule')
   const panel = document.getElementById('panel')
   const taskProgress = document.getElementById('taskProgress')
   const taskList = document.getElementById('taskList')
@@ -34,7 +26,30 @@
     downY: 0,
     lastScreenX: 0,
     lastScreenY: 0,
+    lastWidth: 0,
+    lastHeight: 0,
+    collapsed: false,
+    side: 'left',
   }
+
+  const PALETTE_MAP = [
+    ['surface', '--m3-surface'],
+    ['surfaceContainerLowest', '--m3-surface-container-lowest'],
+    ['surfaceContainerLow', '--m3-surface-container-low'],
+    ['surfaceContainer', '--m3-surface-container'],
+    ['surfaceContainerHigh', '--m3-surface-container-high'],
+    ['surfaceContainerHighest', '--m3-surface-container-highest'],
+    ['onSurface', '--m3-on-surface'],
+    ['onSurfaceVariant', '--m3-on-surface-variant'],
+    ['outline', '--m3-outline'],
+    ['outlineVariant', '--m3-outline-variant'],
+    ['primary', '--m3-primary'],
+    ['onPrimary', '--m3-on-primary'],
+    ['tertiary', '--m3-tertiary'],
+    ['error', '--m3-error'],
+    ['statusSuccess', '--m3-status-success'],
+    ['statusWaiting', '--m3-status-waiting'],
+  ]
 
   const EN = {
     live: 'LIVE STATUS',
@@ -142,52 +157,21 @@
     return labels().idle
   }
 
-  function renderOrb(data, down, up, active, count, progress) {
-    const isSeeding = active && down === 0 && up > 0
-    const kind = active
-      ? isSeeding
-        ? 'seeding'
-        : 'downloading'
-      : data.paused
-        ? 'paused'
-        : count > 0
-          ? 'waiting'
-          : 'idle'
-
-    orb.className = `orb orb--${kind}`
-
-    const unknownSize = kind === 'downloading' && number(data.total, 0) <= 0
-    orbFill.classList.toggle('orb-fill--swell', unknownSize)
-    if (unknownSize) {
-      orbFillLevel.style.height = ''
-    } else if (kind === 'seeding') {
-      orbFillLevel.style.height = '100%'
-    } else if (kind === 'idle') {
-      orbFillLevel.style.height = '0%'
-    } else {
-      orbFillLevel.style.height = `${Math.max(0, Math.min(100, progress))}%`
+  function applyTheme(data) {
+    const rootStyle = document.documentElement.style
+    const palette = data.palette && typeof data.palette === 'object' ? data.palette : null
+    if (palette) {
+      for (let i = 0; i < PALETTE_MAP.length; i += 1) {
+        const key = PALETTE_MAP[i][0]
+        const cssVar = PALETTE_MAP[i][1]
+        const value = palette[key]
+        if (typeof value === 'string' && value.length > 0 && value.length <= 64) {
+          rootStyle.setProperty(cssVar, value)
+        }
+      }
     }
-
-    orbDownIcon.hidden = kind !== 'downloading' && kind !== 'idle'
-    orbUpIcon.hidden = kind !== 'seeding'
-    orbPauseIcon.hidden = kind !== 'paused'
-    orbWaitIcon.hidden = kind !== 'waiting'
-
-    if (kind === 'downloading' || kind === 'idle') {
-      const valueText = formatSpeed(down)
-      if (orbSpeedValue.textContent !== valueText) orbSpeedValue.textContent = valueText
-      orbSpeedUnit.hidden = false
-      if (orbSpeedUnit.textContent !== '/s') orbSpeedUnit.textContent = '/s'
-    } else if (kind === 'seeding') {
-      const valueText = formatSpeed(up)
-      if (orbSpeedValue.textContent !== valueText) orbSpeedValue.textContent = valueText
-      orbSpeedUnit.hidden = false
-      if (orbSpeedUnit.textContent !== '/s') orbSpeedUnit.textContent = '/s'
-    } else {
-      const pctText = progress > 0 ? `${Math.round(progress)}%` : formatSpeed(0)
-      if (orbSpeedValue.textContent !== pctText) orbSpeedValue.textContent = pctText
-      orbSpeedUnit.hidden = progress > 0
-      if (progress <= 0 && orbSpeedUnit.textContent !== '/s') orbSpeedUnit.textContent = '/s'
+    if (typeof data.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(data.accent)) {
+      rootStyle.setProperty('--m3-primary', data.accent)
     }
   }
 
@@ -200,15 +184,23 @@
     const count = number(data.count, 0)
     const progress = number(data.progress, 0)
     const tasks = Array.isArray(data.tasks) ? data.tasks : []
+    const idle = !active && !data.paused && count === 0
     const options = data.options && typeof data.options === 'object' ? data.options : {}
 
-    if (typeof data.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(data.accent)) {
-      document.documentElement.style.setProperty('--m3-primary', data.accent)
+    applyTheme(data)
+
+    capsule.classList.toggle('idle', idle)
+    capsule.classList.toggle('is-collapsed', state.collapsed)
+    capsule.classList.toggle('dock-left', state.collapsed && state.side === 'left')
+    capsule.classList.toggle('dock-right', state.collapsed && state.side === 'right')
+    text('capsuleDownload', formatSpeed(down))
+    text('capsuleUpload', formatSpeed(up))
+    text('collapsedDownload', formatSpeed(down))
+
+    if (!state.expanded) {
+      reportSize()
+      return
     }
-
-    renderOrb(data, down, up, active, count, progress)
-
-    if (!state.expanded) return
 
     const activeCount = number(data.activeCount, active ? 1 : 0)
     const waitingCount = number(data.waitingCount, data.paused ? count : 0)
@@ -263,7 +255,7 @@
 
     document.documentElement.style.setProperty(
       '--panel-scale',
-      String(Math.max(0.6, Math.min(1, number(data.panelScale, 0.75)))),
+      String(Math.max(0.6, Math.min(1, number(data.panelScale, 1)))),
     )
 
     const first = tasks[0]
@@ -366,6 +358,24 @@
     }
   }
 
+  function reportSize() {
+    if (state.expanded || state.collapsed) return
+    const rect = capsule.getBoundingClientRect()
+    const width = Math.ceil(rect.width)
+    const height = Math.ceil(rect.height)
+    if (width <= 0 || height <= 0) return
+    if (Math.abs(width - state.lastWidth) < 1 && Math.abs(height - state.lastHeight) < 1) return
+    state.lastWidth = width
+    state.lastHeight = height
+    if (bridge && typeof bridge.setSize === 'function') {
+      try {
+        bridge.setSize(width, height)
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  }
+
   function openPanel() {
     if (state.expanded) return
     state.expanded = true
@@ -379,6 +389,9 @@
     state.expanded = false
     document.body.classList.remove('expanded')
     if (bridge && typeof bridge.setExpanded === 'function') bridge.setExpanded(false)
+    state.lastWidth = 0
+    state.lastHeight = 0
+    requestAnimationFrame(reportSize)
   }
 
   function togglePanel() {
@@ -386,7 +399,7 @@
     else openPanel()
   }
 
-  orb.addEventListener('pointerdown', function (event) {
+  capsule.addEventListener('pointerdown', function (event) {
     if (state.expanded) return
     if (bridge && typeof bridge.dragStart === 'function') {
       try {
@@ -401,10 +414,10 @@
     state.downY = event.clientY
     state.lastScreenX = event.screenX
     state.lastScreenY = event.screenY
-    orb.setPointerCapture(event.pointerId)
+    capsule.setPointerCapture(event.pointerId)
   })
 
-  orb.addEventListener('pointermove', function (event) {
+  capsule.addEventListener('pointermove', function (event) {
     if (!state.dragging) return
     const dx = event.screenX - state.lastScreenX
     const dy = event.screenY - state.lastScreenY
@@ -424,7 +437,7 @@
     }
   })
 
-  orb.addEventListener('pointerup', function () {
+  capsule.addEventListener('pointerup', function () {
     state.dragging = false
     if (bridge && typeof bridge.dragEnd === 'function') {
       try {
@@ -435,7 +448,7 @@
     }
   })
 
-  orb.addEventListener('pointercancel', function () {
+  capsule.addEventListener('pointercancel', function () {
     if (!state.dragging) return
     state.dragging = false
     state.moved = false
@@ -448,7 +461,7 @@
     }
   })
 
-  orb.addEventListener('click', function (event) {
+  capsule.addEventListener('click', function (event) {
     event.preventDefault()
     if (state.moved) {
       state.moved = false
@@ -461,7 +474,7 @@
     'pointerdown',
     function (event) {
       if (!state.expanded) return
-      if (panel.contains(event.target) || orb.contains(event.target)) return
+      if (panel.contains(event.target) || capsule.contains(event.target)) return
       closePanel()
     },
     true,
@@ -484,19 +497,34 @@
     }
   })
 
+  window.addEventListener('resize', function () {
+    state.lastWidth = 0
+    state.lastHeight = 0
+    reportSize()
+  })
+
   window.__rayloadCollapse = closePanel
-  window.__rayloadRestore = function () {
+  window.__rayloadSetCollapsed = function (collapsed, side) {
+    state.collapsed = !!collapsed
+    state.side = side === 'right' ? 'right' : 'left'
     state.expanded = false
     state.dragging = false
     state.moved = false
     document.body.classList.remove('expanded')
+    state.lastWidth = 0
+    state.lastHeight = 0
     render()
   }
   window.__rayloadReset = function () {
     state.expanded = false
     state.dragging = false
     state.moved = false
+    state.collapsed = false
+    state.side = 'left'
     document.body.classList.remove('expanded')
+    state.lastWidth = 0
+    state.lastHeight = 0
+    render()
   }
 
   function tick() {

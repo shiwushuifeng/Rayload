@@ -51,6 +51,7 @@ import { useEngineStore } from '@/stores/engine'
 import { useTaskStore } from '@/stores/task'
 import { useLanStore } from '@/stores/lan'
 import { useBuildInfoStore } from '@/stores/build'
+import { readAndroidFloatOrbPanelScale } from '@/composables/useAndroidNative'
 import { logger } from '@shared/logger'
 
 interface NetworkInformationLike {
@@ -380,6 +381,8 @@ function cancelShrink() {
 onMounted(() => {
   showPopover.value = false
   limitExpanded.value = false
+  refreshPanelScale()
+  window.addEventListener('rayload-float-orb-scale-changed', refreshPanelScale)
   interactionReadyAt = Date.now() + INTERACTION_READY_DELAY_MS
   window.__rayloadDismissSpeedometerPanel = () => {
     if (!showPopover.value) return false
@@ -428,6 +431,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('rayload-float-orb-scale-changed', refreshPanelScale)
   delete window.__rayloadDismissSpeedometerPanel
   if (dragFrame !== 0) {
     cancelAnimationFrame(dragFrame)
@@ -479,8 +483,14 @@ watch(showPopover, (open) => {
 })
 
 const speedUnitOptions = computed(speedUnits)
+const panelScale = ref(readAndroidFloatOrbPanelScale())
+
+function refreshPanelScale(): void {
+  panelScale.value = readAndroidFloatOrbPanelScale()
+}
 
 function openPopover() {
+  refreshPanelScale()
   const dl = parseSpeedLimitValue(preferenceStore.config.maxOverallDownloadLimit)
   const ul = parseSpeedLimitValue(preferenceStore.config.maxOverallUploadLimit)
   popoverDlValue.value = dl.num
@@ -704,7 +714,14 @@ function handleRestartEngine() {
         <div v-if="showPopover" class="speedometer-scrim" aria-hidden="true" @click="showPopover = false" />
       </Transition>
       <Transition name="speed-panel">
-        <div v-if="showPopover" ref="panelRef" class="speedometer-panel" role="dialog" aria-modal="true">
+        <div
+          v-if="showPopover"
+          ref="panelRef"
+          class="speedometer-panel"
+          :style="{ '--speedometer-panel-scale': String(panelScale) }"
+          role="dialog"
+          aria-modal="true"
+        >
           <!-- Live status and speed-limit panel -->
           <div class="limit-panel">
             <div class="panel-head">
@@ -987,7 +1004,8 @@ function handleRestartEngine() {
   border: 1px solid var(--m3-outline-variant);
   border-radius: 20px;
   background: var(--m3-surface-container-high);
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--speedometer-panel-scale, 1));
+  transform-origin: center center;
   box-shadow:
     0 24px 60px -16px var(--m3-shadow),
     0 4px 16px -4px var(--m3-shadow);
@@ -1005,7 +1023,7 @@ function handleRestartEngine() {
 .speed-panel-enter-from,
 .speed-panel-leave-to {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.96);
+  transform: translate(-50%, -50%) scale(calc(var(--speedometer-panel-scale, 1) * 0.96));
 }
 
 /* ── Base: capsule (outer shell receives min-width) ───────────────── */

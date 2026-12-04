@@ -307,6 +307,7 @@ class FloatOrbService : Service() {
     json.put("locale", Locale.getDefault().toLanguageTag())
     json.put("panelScale", readPanelScale(this).toDouble())
     json.put("accent", readThemeAccent(this))
+    json.put("palette", JSONObject(readThemePalette(this)))
     json.put("options", JSONObject(optionsJson(this)))
     if (status == null) {
       json.put("downloadSpeed", 0L)
@@ -431,10 +432,11 @@ class FloatOrbService : Service() {
     private const val COMMAND_FILE = "float-orb-command.json"
     private const val KEY_OPTIONS = "panel-options"
     private const val KEY_PANEL_SCALE = "panel-scale"
-    private const val KEY_SCALE_MIGRATED = "panel-scale-v2"
+    private const val KEY_SCALE_MIGRATED = "panel-scale-v3"
     private const val KEY_THEME_ACCENT = "theme-accent"
+    private const val KEY_THEME_PALETTE = "theme-palette"
     private const val DEFAULT_THEME_ACCENT = "#D9B9FF"
-    private const val DEFAULT_PANEL_SCALE = 0.75f
+    private const val DEFAULT_PANEL_SCALE = 1.00f
     private const val PANEL_SCALE_MIN = 0.60f
     private const val PANEL_SCALE_MAX = 1.00f
     private const val STATUS_INTERVAL_MS = 1_000L
@@ -447,12 +449,12 @@ class FloatOrbService : Service() {
     fun isEnabled(context: Context): Boolean =
       context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 
-    /** Panel scale; migrated once from the old 85% debug default to 75%. */
+    /** Panel scale; defaults to 100% and migrates old debug defaults once. */
     fun readPanelScale(context: Context): Float {
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
       if (!prefs.getBoolean(KEY_SCALE_MIGRATED, false)) {
         val stored = prefs.getFloat(KEY_PANEL_SCALE, DEFAULT_PANEL_SCALE)
-        val migrated = if (stored == 0.85f) DEFAULT_PANEL_SCALE else stored
+        val migrated = if (stored == 0.75f || stored == 0.85f) DEFAULT_PANEL_SCALE else stored
         prefs.edit()
           .putFloat(KEY_PANEL_SCALE, migrated.coerceIn(PANEL_SCALE_MIN, PANEL_SCALE_MAX))
           .putBoolean(KEY_SCALE_MIGRATED, true)
@@ -492,6 +494,32 @@ class FloatOrbService : Service() {
         true
       }.getOrDefault(false)
     }
+
+    fun readThemePalette(context: Context): String {
+      val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_THEME_PALETTE, null)
+      if (raw.isNullOrBlank()) return "{}"
+      return runCatching { JSONObject(raw).toString() }.getOrDefault("{}")
+    }
+
+    fun setThemePalette(context: Context, raw: String): Boolean =
+      runCatching {
+        val source = JSONObject(raw)
+        val sanitized = JSONObject()
+        val keys = source.keys()
+        while (keys.hasNext()) {
+          val key = keys.next()
+          val value = source.optString(key).trim()
+          if (value.isNotEmpty() && value.length <= 64) {
+            sanitized.put(key, value)
+          }
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+          .edit()
+          .putString(KEY_THEME_PALETTE, sanitized.toString())
+          .apply()
+        true
+      }.getOrDefault(false)
 
     fun optionsJson(context: Context): String = serializeOptions(readOptions(context))
 

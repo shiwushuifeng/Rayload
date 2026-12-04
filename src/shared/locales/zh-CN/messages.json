@@ -248,7 +248,7 @@
     "float-orb-show-task-list": "显示任务列表（前 3 条）",
     "float-orb-size": "尺寸与外观",
     "float-orb-scale": "面板缩放",
-    "float-orb-scale-hint": "只改变悬浮窗第二页的大小，应用内速度表仍保持 100%。",
+    "float-orb-scale-hint": "同时应用于应用内速度表面板与系统悬浮球面板。",
     "float-orb-grant": "授予悬浮窗权限",
     "float-orb-permission-warning": "请授予“显示在其他应用上层”权限以显示悬浮球。",
     "language": "语言",

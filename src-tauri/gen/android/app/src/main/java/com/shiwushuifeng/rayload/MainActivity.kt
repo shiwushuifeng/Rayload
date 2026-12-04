@@ -495,6 +495,10 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setFloatOrbTheme(color: String): Boolean =
       FloatOrbService.setThemeAccent(this@MainActivity, color)
+
+    @JavascriptInterface
+    fun setFloatOrbPalette(raw: String): Boolean =
+      FloatOrbService.setThemePalette(this@MainActivity, raw)
   }
 
   private fun openDirectoryPicker() {
