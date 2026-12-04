@@ -56,12 +56,11 @@ button {
 .panel {
   display: none;
   position: fixed;
-  top: var(--panel-top, auto);
-  bottom: var(--panel-bottom, auto);
-  left: var(--panel-left, auto);
+  top: 50%;
+  left: 50%;
   z-index: 1900;
   width: min(300px, calc(100vw - 24px));
-  max-height: min(60vh, calc(100dvh - 24px - env(safe-area-inset-top, 0px)));
+  max-height: min(72vh, calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   padding: 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -69,9 +68,9 @@ button {
   border: 1px solid var(--m3-outline-variant);
   border-radius: 20px;
   background: var(--m3-surface-container-high);
-  box-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.55);
-  transform: scale(var(--panel-scale, 1));
-  transform-origin: var(--panel-origin, top left);
+  box-shadow: 0 18px 44px -16px rgba(0, 0, 0, 0.65);
+  transform: translate(-50%, -50%) scale(var(--panel-scale, 0.75));
+  transform-origin: center center;
   animation: panel-in 0.16s cubic-bezier(0.2, 0, 0, 1) both;
 }
 
@@ -79,7 +78,7 @@ body.expanded .panel {
   display: block;
 }
 
-body.expanded .capsule {
+body.expanded .orb {
   opacity: 0;
   pointer-events: none;
 }
@@ -87,240 +86,180 @@ body.expanded .capsule {
 @keyframes panel-in {
   from {
     opacity: 0;
-    transform: scale(calc(var(--panel-scale, 1) * 0.97));
+    transform: translate(-50%, -50%) scale(calc(var(--panel-scale, 0.75) * 0.96));
   }
 }
 
-/* ── Capsule (mirrors Speedometer.vue) ───────────────────────────── */
+/* ── Circular Speed Orb (mirrors FloatWindow.vue, opaque) ───────── */
 
-.capsule {
+.orb {
+  --orb-accent: var(--m3-primary);
   position: fixed;
-  top: 0;
-  right: 0;
+  top: 50%;
+  left: 50%;
   z-index: 20;
-  display: flex;
-  align-items: center;
-  width: max-content;
-  min-width: 112px;
-  height: 46px;
-  padding: 6px 14px 6px 10px;
+  display: grid;
+  width: 56px;
+  height: 56px;
+  padding: 0;
   border: 1px solid var(--m3-outline-variant);
-  border-radius: var(--radius-full);
+  border-radius: 50%;
   background: var(--m3-surface-container);
   color: var(--m3-on-surface);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 6px 14px -4px rgba(0, 0, 0, 0.52);
   cursor: grab;
   user-select: none;
   touch-action: none;
   pointer-events: auto;
-  overflow: visible;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
   transition:
-    width 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.14s ease,
-    transform 0.18s cubic-bezier(0.2, 0, 0, 1),
+    transform 0.14s cubic-bezier(0.2, 0, 0, 1),
     border-color 0.2s ease,
-    background 0.2s ease;
+    opacity 0.14s ease;
 }
 
-.capsule:active {
+.orb:active {
   cursor: grabbing;
+  transform: translate(-50%, -50%) scale(0.95);
 }
 
-.capsule:hover {
-  border-color: var(--m3-outline);
+.orb--paused {
+  --orb-accent: var(--m3-outline);
 }
 
-.capsule .mode {
-  flex-shrink: 0;
+.orb--waiting {
+  --orb-accent: var(--m3-status-waiting);
 }
 
-.capsule .mode i {
-  display: flex;
+.orb--seeding {
+  --orb-accent: var(--m3-status-success);
+}
+
+.orb-fill {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.orb-fill-level {
+  position: absolute;
+  inset: auto 0 0;
+  height: 0;
+  background: linear-gradient(
+    0deg,
+    color-mix(in srgb, var(--orb-accent) 32%, var(--m3-surface-container)),
+    color-mix(in srgb, var(--orb-accent) 14%, var(--m3-surface-container))
+  );
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--orb-accent) 65%, transparent);
+  transition:
+    height 0.35s cubic-bezier(0.2, 0, 0, 1),
+    background 0.24s ease;
+}
+
+.orb--seeding .orb-fill-level {
+  box-shadow: none;
+}
+
+.orb-fill--swell .orb-fill-level {
+  height: 45%;
+  background: linear-gradient(
+    0deg,
+    transparent,
+    color-mix(in srgb, var(--orb-accent) 30%, var(--m3-surface-container)),
+    transparent
+  );
+  box-shadow: none;
+  animation: orb-swell 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes orb-swell {
+  from {
+    translate: 0 100%;
+  }
+  to {
+    translate: 0 -225%;
+  }
+}
+
+.orb-face {
+  position: relative;
+  grid-area: 1 / 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.orb-logo {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 2px;
+  width: 26px;
+  height: 26px;
   color: var(--m3-primary);
-  transition:
-    transform 0.35s ease,
-    color 0.2s ease;
 }
 
-.capsule .gauge {
-  width: 22px;
-  height: 22px;
+.orb-logo svg {
+  width: 100%;
+  height: 100%;
 }
 
-.capsule.idle .mode i {
-  color: #b9b9c3;
-  transform: rotate(-15deg);
-}
-
-.capsule.idle .value {
-  opacity: 0.55;
-}
-
-.capsule.idle .speed-text {
-  display: none;
-}
-
-.capsule .value {
+.orb-speed,
+.orb-state {
   display: flex;
   flex-direction: column;
-  width: max-content;
-  white-space: nowrap;
-  opacity: 1;
-  transition: opacity 0.3s ease;
-}
-
-.capsule em {
-  font-style: normal;
-}
-
-.capsule .speed-row {
-  display: flex;
   align-items: center;
-}
-
-.capsule .speed-text {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 3px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.capsule .speed-arrow {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  opacity: 0.92;
-}
-
-.capsule .speed-row.upload {
-  color: var(--m3-outline);
-}
-
-.capsule .speed-row.upload em {
-  font-size: var(--font-size-2xs);
-  line-height: 14px;
-}
-
-.capsule .speed-row.upload .speed-arrow {
-  color: var(--m3-outline);
-}
-
-.capsule .speed-row.download {
-  color: var(--m3-primary);
-}
-
-.capsule .speed-row.download .speed-text span {
-  font-size: var(--font-size-sm);
-  line-height: 16px;
-  font-weight: 500;
-}
-
-.capsule .speed-row.download .speed-arrow {
-  color: var(--m3-primary);
-}
-
-.capsule .speed-row.download .limit-value {
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-}
-
-.capsule .limit-zone {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
+  justify-content: center;
   gap: 2px;
+}
+
+.orb-speed[hidden],
+.orb-state[hidden],
+.orb-logo[hidden],
+.orb-sign[hidden] {
+  display: none;
+}
+
+.orb-speed-value {
+  color: var(--m3-on-surface);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.orb-speed-value[data-length='5'] {
+  font-size: 12.5px;
+}
+
+.orb-speed-unit {
+  color: var(--m3-on-surface-variant);
+  font-size: 9.5px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.capsule .limit-sep {
-  flex-shrink: 0;
-  font-size: var(--font-size-2xs);
-  opacity: 0.5;
+.orb-sign {
+  width: 18px;
+  height: 18px;
+  color: var(--orb-accent);
 }
 
-.capsule .limit-value {
-  flex-shrink: 0;
-  font-size: var(--font-size-2xs);
-  font-weight: 400;
-  opacity: 0.8;
+.orb--paused .orb-sign {
+  color: var(--m3-on-surface-variant);
 }
 
-.capsule .limit-inf {
-  flex-shrink: 0;
-  opacity: 0.6;
-}
-
-/* ── Edge-collapsed chip: download speed only ────────────────────── */
-
-.capsule.is-collapsed {
-  min-width: 0;
-  width: 100%;
-  padding: 0;
-  justify-content: center;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--m3-surface-container) 90%, transparent);
-  cursor: pointer;
-}
-
-.capsule.is-collapsed .mode,
-.capsule.is-collapsed .value {
-  display: none;
-}
-
-.capsule.is-collapsed.dock-left {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  border-left-color: transparent;
-}
-
-.capsule.is-collapsed.dock-right {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-  border-right-color: transparent;
-}
-
-.collapsed-chip {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-width: 0;
-  color: var(--m3-primary);
-  font-size: var(--font-size-sm);
+.orb-percent {
+  color: var(--m3-on-surface-variant);
+  font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.capsule.is-collapsed .collapsed-chip {
-  display: flex;
-}
-
-.collapsed-arrow {
-  flex-shrink: 0;
-  width: 11px;
-  height: 11px;
-  opacity: 0.7;
-}
-
-.collapsed-value {
-  overflow: hidden;
-  text-overflow: clip;
-  white-space: nowrap;
-}
-
-.collapsed-value em {
-  margin-left: 1px;
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 500;
-  opacity: 0.6;
 }
 
 /* ── Panel (mirrors Speedometer.vue) ─────────────────────────────── */
@@ -736,10 +675,4 @@ body.expanded .capsule {
 
 .panel-section + .panel-section {
   margin-top: 8px;
-}
-
-@media (max-width: 340px) {
-  .capsule {
-    max-width: 150px;
-  }
 }

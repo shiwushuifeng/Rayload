@@ -8,7 +8,17 @@
   'use strict'
 
   const bridge = window.RayloadOverlay || null
-  const capsule = document.getElementById('capsule')
+  const orb = document.getElementById('orb')
+  const orbFill = document.getElementById('orbFill')
+  const orbFillLevel = document.getElementById('orbFillLevel')
+  const orbLogo = document.getElementById('orbLogo')
+  const orbSpeed = document.getElementById('orbSpeed')
+  const orbSpeedValue = document.getElementById('orbSpeedValue')
+  const orbSpeedUnit = document.getElementById('orbSpeedUnit')
+  const orbState = document.getElementById('orbState')
+  const orbPauseIcon = document.getElementById('orbPauseIcon')
+  const orbWaitIcon = document.getElementById('orbWaitIcon')
+  const orbPercent = document.getElementById('orbPercent')
   const panel = document.getElementById('panel')
   const taskProgress = document.getElementById('taskProgress')
   const taskList = document.getElementById('taskList')
@@ -24,15 +34,8 @@
     moved: false,
     downX: 0,
     downY: 0,
-    lastX: 0,
-    lastY: 0,
     lastScreenX: 0,
     lastScreenY: 0,
-    lastWidth: 0,
-    lastHeight: 0,
-    anchor: null,
-    collapsed: false,
-    side: 'left',
   }
 
   const EN = {
@@ -141,6 +144,58 @@
     return labels().idle
   }
 
+  function formatOrbSpeed(bytes) {
+    const [value, unit] = bytesToParts(bytes)
+    const rounded = value >= 100 || unit === 'B' ? String(Math.round(value)) : value.toFixed(1)
+    return { value: rounded, unit: `${unit}/s` }
+  }
+
+  function renderOrb(data, down, up, active, count, progress) {
+    const isSeeding = active && down === 0 && up > 0
+    const kind = active
+      ? isSeeding
+        ? 'seeding'
+        : 'downloading'
+      : data.paused
+        ? 'paused'
+        : count > 0
+          ? 'waiting'
+          : 'idle'
+
+    orb.className = `orb orb--${kind}`
+
+    const unknownSize = kind === 'downloading' && number(data.total, 0) <= 0
+    orbFill.classList.toggle('orb-fill--swell', unknownSize)
+    if (unknownSize) {
+      orbFillLevel.style.height = ''
+    } else if (kind === 'seeding') {
+      orbFillLevel.style.height = '100%'
+    } else if (kind === 'idle') {
+      orbFillLevel.style.height = '0%'
+    } else {
+      orbFillLevel.style.height = `${Math.max(0, Math.min(100, progress))}%`
+    }
+
+    const showSpeed = kind === 'downloading' || kind === 'seeding'
+    const showState = kind === 'paused' || kind === 'waiting'
+    orbLogo.hidden = kind !== 'idle'
+    orbSpeed.hidden = !showSpeed
+    orbState.hidden = !showState
+
+    if (showSpeed) {
+      const formatted = formatOrbSpeed(kind === 'seeding' ? up : down)
+      const unitText = kind === 'seeding' ? `↑ ${formatted.unit}` : formatted.unit
+      if (orbSpeedValue.textContent !== formatted.value) orbSpeedValue.textContent = formatted.value
+      orbSpeedValue.dataset.length = String(formatted.value.length)
+      if (orbSpeedUnit.textContent !== unitText) orbSpeedUnit.textContent = unitText
+    } else if (showState) {
+      orbPauseIcon.hidden = kind !== 'paused'
+      orbWaitIcon.hidden = kind !== 'waiting'
+      const pctText = progress > 0 ? `${Math.round(progress)}%` : ''
+      if (orbPercent.textContent !== pctText) orbPercent.textContent = pctText
+    }
+  }
+
   function render() {
     const data = state.data || {}
     const L = labels()
@@ -148,26 +203,17 @@
     const up = number(data.uploadSpeed, 0)
     const active = !!data.active
     const count = number(data.count, 0)
+    const progress = number(data.progress, 0)
     const tasks = Array.isArray(data.tasks) ? data.tasks : []
-    const idle = !active && !data.paused && count === 0
     const options = data.options && typeof data.options === 'object' ? data.options : {}
 
     if (typeof data.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(data.accent)) {
       document.documentElement.style.setProperty('--m3-primary', data.accent)
     }
 
-    capsule.classList.toggle('idle', idle)
-    capsule.classList.toggle('is-collapsed', state.collapsed)
-    capsule.classList.toggle('dock-left', state.collapsed && state.side === 'left')
-    capsule.classList.toggle('dock-right', state.collapsed && state.side === 'right')
-    text('capsuleDownload', formatSpeed(down))
-    text('capsuleUpload', formatSpeed(up))
-    text('collapsedDownload', formatSpeed(down))
+    renderOrb(data, down, up, active, count, progress)
 
-    if (!state.expanded) {
-      reportSize()
-      return
-    }
+    if (!state.expanded) return
 
     const activeCount = number(data.activeCount, active ? 1 : 0)
     const waitingCount = number(data.waitingCount, data.paused ? count : 0)
@@ -181,7 +227,7 @@
     text('heroUpload', formatSpeed(up))
     text('activeValue', String(activeCount))
     text('waitingValue', String(waitingCount))
-    text('progressValue', `${Math.round(number(data.progress, 0))}%`)
+    text('progressValue', `${Math.round(progress)}%`)
     text('networkLabel', statusText(data))
     text('pauseAll', L.pauseAll)
     text('resumeAll', L.resumeAll)
@@ -222,9 +268,8 @@
 
     document.documentElement.style.setProperty(
       '--panel-scale',
-      String(number(data.panelScale, 0.75)),
+      String(Math.max(0.6, Math.min(1, number(data.panelScale, 0.75)))),
     )
-    positionPanel()
 
     const first = tasks[0]
     const showCurrent = !!first && options.showCurrent !== false
@@ -326,52 +371,6 @@
     }
   }
 
-  function reportSize() {
-    if (state.expanded) return
-    const rect = capsule.getBoundingClientRect()
-    const width = Math.ceil(rect.width)
-    const height = Math.ceil(rect.height)
-    if (width <= 0 || height <= 0) return
-    if (Math.abs(width - state.lastWidth) < 1 && Math.abs(height - state.lastHeight) < 1) return
-    state.lastWidth = width
-    state.lastHeight = height
-    if (bridge && typeof bridge.setSize === 'function') {
-      try {
-        bridge.setSize(width, height)
-      } catch (_) {
-        /* ignore */
-      }
-    }
-  }
-
-  function panelScale() {
-    return Math.max(0.6, Math.min(1, number(state.data && state.data.panelScale, 0.75)))
-  }
-
-  function positionPanel() {
-    const anchor = state.anchor
-    const rect = anchor
-      ? { left: anchor.x, top: anchor.y, width: anchor.w, height: anchor.h }
-      : capsule.getBoundingClientRect()
-    const viewportWidth = anchor ? anchor.screenW : window.innerWidth
-    const viewportHeight = anchor ? anchor.screenH : window.innerHeight
-    if (rect.width <= 0 || rect.height <= 0) return
-    const scale = panelScale()
-    const margin = 12
-    const gap = 8
-    const baseWidth = Math.min(300, viewportWidth - margin * 2)
-    const visualWidth = baseWidth * scale
-    const left = Math.max(margin, Math.min(rect.left, viewportWidth - visualWidth - margin))
-    const above = rect.top > viewportHeight * 0.55
-    panel.style.setProperty('--panel-left', `${Math.round(left)}px`)
-    panel.style.setProperty('--panel-top', above ? 'auto' : `${Math.round(rect.top + rect.height + gap)}px`)
-    panel.style.setProperty(
-      '--panel-bottom',
-      above ? `${Math.round(viewportHeight - rect.top + gap)}px` : 'auto',
-    )
-    panel.style.setProperty('--panel-origin', `${above ? 'bottom' : 'top'} left`)
-  }
-
   function openPanel() {
     if (state.expanded) return
     state.expanded = true
@@ -383,12 +382,8 @@
   function closePanel() {
     if (!state.expanded) return
     state.expanded = false
-    state.anchor = null
     document.body.classList.remove('expanded')
     if (bridge && typeof bridge.setExpanded === 'function') bridge.setExpanded(false)
-    state.lastWidth = 0
-    state.lastHeight = 0
-    requestAnimationFrame(reportSize)
   }
 
   function togglePanel() {
@@ -396,7 +391,7 @@
     else openPanel()
   }
 
-  capsule.addEventListener('pointerdown', function (event) {
+  orb.addEventListener('pointerdown', function (event) {
     if (state.expanded) return
     if (bridge && typeof bridge.dragStart === 'function') {
       try {
@@ -409,14 +404,12 @@
     state.moved = false
     state.downX = event.clientX
     state.downY = event.clientY
-    state.lastX = event.clientX
-    state.lastY = event.clientY
     state.lastScreenX = event.screenX
     state.lastScreenY = event.screenY
-    capsule.setPointerCapture(event.pointerId)
+    orb.setPointerCapture(event.pointerId)
   })
 
-  capsule.addEventListener('pointermove', function (event) {
+  orb.addEventListener('pointermove', function (event) {
     if (!state.dragging) return
     const dx = event.screenX - state.lastScreenX
     const dy = event.screenY - state.lastScreenY
@@ -436,7 +429,7 @@
     }
   })
 
-  capsule.addEventListener('pointerup', function () {
+  orb.addEventListener('pointerup', function () {
     state.dragging = false
     if (bridge && typeof bridge.dragEnd === 'function') {
       try {
@@ -447,7 +440,7 @@
     }
   })
 
-  capsule.addEventListener('pointercancel', function () {
+  orb.addEventListener('pointercancel', function () {
     if (!state.dragging) return
     state.dragging = false
     state.moved = false
@@ -460,7 +453,7 @@
     }
   })
 
-  capsule.addEventListener('click', function (event) {
+  orb.addEventListener('click', function (event) {
     event.preventDefault()
     if (state.moved) {
       state.moved = false
@@ -473,7 +466,7 @@
     'pointerdown',
     function (event) {
       if (!state.expanded) return
-      if (panel.contains(event.target) || capsule.contains(event.target)) return
+      if (panel.contains(event.target) || orb.contains(event.target)) return
       closePanel()
     },
     true,
@@ -496,46 +489,19 @@
     }
   })
 
-  window.addEventListener('resize', function () {
-    state.lastWidth = 0
-    state.lastHeight = 0
-    reportSize()
-  })
-
   window.__rayloadCollapse = closePanel
-  window.__rayloadSetCollapsed = function (collapsed, side) {
-    state.collapsed = !!collapsed
-    state.side = side === 'right' ? 'right' : 'left'
-    state.lastWidth = 0
-    state.lastHeight = 0
-    render()
-  }
-  window.__rayloadSetAnchor = function (anchor) {
-    state.anchor = anchor || null
-    if (state.expanded) positionPanel()
-  }
   window.__rayloadRestore = function () {
-    state.anchor = null
-    state.collapsed = false
     state.expanded = false
     state.dragging = false
     state.moved = false
     document.body.classList.remove('expanded')
-    state.lastWidth = 0
-    state.lastHeight = 0
     render()
-    requestAnimationFrame(reportSize)
   }
   window.__rayloadReset = function () {
     state.expanded = false
     state.dragging = false
     state.moved = false
-    state.anchor = null
-    state.collapsed = false
-    state.side = 'left'
     document.body.classList.remove('expanded')
-    state.lastWidth = 0
-    state.lastHeight = 0
   }
 
   function tick() {

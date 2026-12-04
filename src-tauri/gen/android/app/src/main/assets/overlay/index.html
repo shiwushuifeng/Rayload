@@ -99,38 +99,31 @@
       </div>
     </section>
 
-    <button id="capsule" class="capsule idle" aria-label="Rayload download status">
-      <span class="mode">
-        <i>
-          <svg class="gauge" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M256 80a176 176 0 1 0 0 352 176 176 0 0 0 0-352Z" stroke-dasharray="960 146" stroke-dashoffset="94" />
-            <path d="M256 256l92-70" />
-            <path d="M174 188l20 22" />
-            <path d="M338 188l-20 22" />
-            <path d="M152 286h26" />
-            <path d="M334 286h26" />
+    <button id="orb" class="orb orb--idle" aria-label="Rayload download status">
+      <span class="orb-fill" id="orbFill" aria-hidden="true">
+        <span class="orb-fill-level" id="orbFillLevel"></span>
+      </span>
+      <span class="orb-face">
+        <span class="orb-logo" id="orbLogo" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 14v32M12 36l10 10 10-10" />
+            <path d="M42 50V18M32 28l10-10 10 10" opacity="0.55" />
           </svg>
-        </i>
-      </span>
-      <span class="collapsed-chip" aria-hidden="true">
-        <svg class="collapsed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"><path d="M256 80v336M128 288l128 128 128-128" /></svg>
-        <span class="collapsed-value"><span id="collapsedDownload">0 B</span><em>/s</em></span>
-      </span>
-      <span class="value">
-        <span class="speed-row upload">
-          <span class="speed-text">
-            <svg class="speed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M256 432V96M128 224l128-128 128 128" /></svg>
-            <em><span id="capsuleUpload">0 B</span>/s</em>
-          </span>
-          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf">∞</span></span>
         </span>
-        <span class="speed-row download">
-          <span class="speed-text">
-            <svg class="speed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M256 80v336M128 288l128 128 128-128" /></svg>
-            <span class="speed-value"><span id="capsuleDownload">0 B</span></span>
-            <span class="speed-unit">/s</span>
-          </span>
-          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf">∞</span></span>
+        <span class="orb-speed" id="orbSpeed" hidden>
+          <span class="orb-speed-value" id="orbSpeedValue">0</span>
+          <span class="orb-speed-unit" id="orbSpeedUnit">B/s</span>
+        </span>
+        <span class="orb-state" id="orbState" hidden>
+          <svg class="orb-sign orb-sign--pause" id="orbPauseIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1.5" />
+            <rect x="14" y="5" width="4" height="14" rx="1.5" />
+          </svg>
+          <svg class="orb-sign orb-sign--wait" id="orbWaitIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 8v4l2.5 2" />
+          </svg>
+          <span class="orb-percent" id="orbPercent"></span>
         </span>
       </span>
     </button>
