@@ -225,6 +225,7 @@ function refreshFloatOrbState(): void {
 function updateFloatOrbOption(key: FloatOrbOptionKey, value: boolean): void {
   floatOrbOptions.value = { ...floatOrbOptions.value, [key]: value }
   setAndroidFloatOrbOptions(floatOrbOptions.value)
+  window.dispatchEvent(new CustomEvent('rayload-float-orb-options-changed'))
 }
 
 function updateFloatOrbPanelScale(scale: number): void {
@@ -659,61 +660,78 @@ onMounted(async () => {
           </NButton>
         </NFormItem>
 
-        <NCollapse v-if="isAndroid && (floatOrbEnabled || form.showSpeedometer)" class="float-orb-settings">
-          <NCollapseItem v-if="floatOrbEnabled" :title="t('preferences.float-orb-panel')" name="panel">
-            <NFormItem :label="t('preferences.float-orb-show-session')">
-              <NSwitch
-                :value="floatOrbOptions.showSession"
-                @update:value="(value: boolean) => updateFloatOrbOption('showSession', value)"
-              />
-            </NFormItem>
-            <NFormItem :label="t('preferences.float-orb-show-counts')">
-              <NSwitch
-                :value="floatOrbOptions.showCounts"
-                @update:value="(value: boolean) => updateFloatOrbOption('showCounts', value)"
-              />
-            </NFormItem>
-            <NFormItem :label="t('preferences.float-orb-show-current')">
-              <NSwitch
-                :value="floatOrbOptions.showCurrent"
-                @update:value="(value: boolean) => updateFloatOrbOption('showCurrent', value)"
-              />
-            </NFormItem>
-            <NFormItem :label="t('preferences.float-orb-show-history')">
-              <NSwitch
-                :value="floatOrbOptions.showHistory"
-                @update:value="(value: boolean) => updateFloatOrbOption('showHistory', value)"
-              />
-            </NFormItem>
-            <NFormItem :label="t('preferences.float-orb-show-task-list')">
-              <NSwitch
-                :value="floatOrbOptions.showTaskList"
-                @update:value="(value: boolean) => updateFloatOrbOption('showTaskList', value)"
-              />
-            </NFormItem>
-          </NCollapseItem>
-
-          <NCollapseItem :title="t('preferences.float-orb-size')" name="size">
-            <NFormItem>
-              <template #label>
-                <PreferenceHintLabel
-                  :label="t('preferences.float-orb-scale')"
-                  :hint="t('preferences.float-orb-scale-hint')"
+        <div v-if="isAndroid && (floatOrbEnabled || form.showSpeedometer)" class="float-orb-settings">
+          <NCollapse arrow-placement="right">
+            <NCollapseItem :title="t('preferences.float-orb-panel')" name="panel">
+              <NFormItem>
+                <template #label>
+                  <PreferenceHintLabel
+                    :label="t('preferences.float-orb-scale')"
+                    :hint="t('preferences.float-orb-scale-hint')"
+                  />
+                </template>
+                <div class="float-orb-scale">
+                  <NSlider
+                    v-model:value="floatOrbScalePercent"
+                    :min="60"
+                    :max="100"
+                    :step="5"
+                    :format-tooltip="(value: number) => `${value}%`"
+                  />
+                  <span class="float-orb-scale-value">{{ floatOrbScalePercent }}%</span>
+                </div>
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-session')">
+                <NSwitch
+                  :value="floatOrbOptions.showSession"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showSession', value)"
                 />
-              </template>
-              <div class="float-orb-scale">
-                <NSlider
-                  v-model:value="floatOrbScalePercent"
-                  :min="60"
-                  :max="100"
-                  :step="5"
-                  :format-tooltip="(value: number) => `${value}%`"
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-counts')">
+                <NSwitch
+                  :value="floatOrbOptions.showCounts"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showCounts', value)"
                 />
-                <span class="float-orb-scale-value">{{ floatOrbScalePercent }}%</span>
-              </div>
-            </NFormItem>
-          </NCollapseItem>
-        </NCollapse>
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-current')">
+                <NSwitch
+                  :value="floatOrbOptions.showCurrent"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showCurrent', value)"
+                />
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-history')">
+                <NSwitch
+                  :value="floatOrbOptions.showHistory"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showHistory', value)"
+                />
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-task-list')">
+                <NSwitch
+                  :value="floatOrbOptions.showTaskList"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showTaskList', value)"
+                />
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-quick-actions')">
+                <NSwitch
+                  :value="floatOrbOptions.showQuickActions"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showQuickActions', value)"
+                />
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-lan-devices')">
+                <NSwitch
+                  :value="floatOrbOptions.showLanDevices"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showLanDevices', value)"
+                />
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-speed-limit')">
+                <NSwitch
+                  :value="floatOrbOptions.showSpeedLimit"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showSpeedLimit', value)"
+                />
+              </NFormItem>
+            </NCollapseItem>
+          </NCollapse>
+        </div>
 
         <NavigationCustomization v-if="isAndroid" />
 
@@ -937,6 +955,31 @@ onMounted(async () => {
   margin-top: 6px;
   font-size: var(--font-size-xs);
   line-height: 1.5;
+}
+
+.float-orb-settings {
+  margin: 4px 0 18px;
+  padding: 2px 14px;
+  border: 1px solid var(--m3-outline-variant);
+  border-radius: 14px;
+  background: var(--m3-surface-container-low);
+}
+
+.float-orb-settings :deep(.n-collapse-item) {
+  margin: 0;
+  border-top: 0;
+}
+
+.float-orb-settings :deep(.n-collapse-item__header) {
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 500;
+}
+
+.float-orb-settings :deep(.n-collapse-item__content-inner) {
+  padding-top: 6px;
+  padding-bottom: 4px;
+  border-top: 1px solid var(--m3-outline-variant);
 }
 
 .float-orb-scale {

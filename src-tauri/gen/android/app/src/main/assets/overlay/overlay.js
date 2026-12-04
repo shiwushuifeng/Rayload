@@ -16,6 +16,7 @@
   const countsBlock = document.getElementById('countsBlock')
   const currentBlock = document.getElementById('currentBlock')
   const historyBlock = document.getElementById('historyBlock')
+  const quickActionsBlock = document.getElementById('quickActionsBlock')
   const taskListBlock = document.getElementById('taskListBlock')
   const state = {
     data: null,
@@ -61,6 +62,7 @@
     pauseAll: 'Pause all',
     resumeAll: 'Resume all',
     open: 'Open Rayload',
+    openShort: 'Open',
     close: 'Close',
     current: 'Current task',
     etaLeft: 'left',
@@ -84,6 +86,7 @@
     pauseAll: '全部暂停',
     resumeAll: '全部继续',
     open: '打开 Rayload',
+    openShort: '打开',
     close: '关闭',
     current: '当前任务',
     etaLeft: '剩余',
@@ -218,7 +221,9 @@
     text('networkLabel', statusText(data))
     text('pauseAll', L.pauseAll)
     text('resumeAll', L.resumeAll)
-    text('openApp', L.open)
+    text('openAppLabel', L.openShort)
+    const openBtn = document.getElementById('openApp')
+    if (openBtn && openBtn.getAttribute('aria-label') !== L.open) openBtn.setAttribute('aria-label', L.open)
     text('closePanel', '×')
     text('sessionDownloaded', formatBytes(data.downloaded))
     text('sessionRemaining', formatBytes(data.remaining))
@@ -251,6 +256,7 @@
     sessionBlock.hidden = options.showSession === false
     countsBlock.hidden = options.showCounts === false
     historyBlock.hidden = options.showHistory === false
+    if (quickActionsBlock) quickActionsBlock.hidden = options.showQuickActions === false
     taskListBlock.hidden = options.showTaskList === false || tasks.length === 0
 
     document.documentElement.style.setProperty(

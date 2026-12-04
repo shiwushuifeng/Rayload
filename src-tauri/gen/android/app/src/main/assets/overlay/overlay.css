@@ -349,7 +349,34 @@ body.expanded .capsule {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+
+.panel-open-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--m3-primary) 28%, var(--m3-outline-variant));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--m3-primary) 12%, var(--m3-surface-container));
+  color: var(--m3-primary);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.panel-open-app svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.panel-open-app:active {
+  transform: scale(0.96);
 }
 
 .panel-eyebrow {

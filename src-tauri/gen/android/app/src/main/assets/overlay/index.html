@@ -19,6 +19,14 @@
               <i class="network-dot" aria-hidden="true"></i>
               <span id="networkLabel">Online</span>
             </span>
+            <button class="panel-open-app" id="openApp" type="button" aria-label="Open Rayload">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 5h5v5" />
+                <path d="M10 14L19 5" />
+                <path d="M19 14v5H5V5h5" />
+              </svg>
+              <span id="openAppLabel">Open</span>
+            </button>
             <button class="icon-button panel-close" id="closePanel" aria-label="Close">×</button>
           </div>
         </header>
@@ -84,17 +92,15 @@
           </div>
         </div>
 
-        <div class="quick-actions">
-          <button class="button button-secondary quick-action" id="pauseAll">Pause all</button>
-          <button class="button button-secondary quick-action" id="resumeAll">Resume all</button>
+        <div class="panel-section" id="quickActionsBlock">
+          <div class="quick-actions">
+            <button class="button button-secondary quick-action" id="pauseAll">Pause all</button>
+            <button class="button button-secondary quick-action" id="resumeAll">Resume all</button>
+          </div>
         </div>
 
         <div class="panel-section" id="taskListBlock">
           <div class="task-list" id="taskList" hidden></div>
-        </div>
-
-        <div class="panel-extra">
-          <button class="button button-secondary block" id="openApp">Open Rayload</button>
         </div>
       </div>
     </section>

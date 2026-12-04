@@ -51,7 +51,11 @@ import { useEngineStore } from '@/stores/engine'
 import { useTaskStore } from '@/stores/task'
 import { useLanStore } from '@/stores/lan'
 import { useBuildInfoStore } from '@/stores/build'
-import { readAndroidFloatOrbPanelScale } from '@/composables/useAndroidNative'
+import {
+  readAndroidFloatOrbOptions,
+  readAndroidFloatOrbPanelScale,
+  type AndroidFloatOrbOptions,
+} from '@/composables/useAndroidNative'
 import { logger } from '@shared/logger'
 
 interface NetworkInformationLike {
@@ -382,7 +386,9 @@ onMounted(() => {
   showPopover.value = false
   limitExpanded.value = false
   refreshPanelScale()
+  refreshOrbOptions()
   window.addEventListener('rayload-float-orb-scale-changed', refreshPanelScale)
+  window.addEventListener('rayload-float-orb-options-changed', refreshOrbOptions)
   interactionReadyAt = Date.now() + INTERACTION_READY_DELAY_MS
   window.__rayloadDismissSpeedometerPanel = () => {
     if (!showPopover.value) return false
@@ -432,6 +438,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('rayload-float-orb-scale-changed', refreshPanelScale)
+  window.removeEventListener('rayload-float-orb-options-changed', refreshOrbOptions)
   delete window.__rayloadDismissSpeedometerPanel
   if (dragFrame !== 0) {
     cancelAnimationFrame(dragFrame)
@@ -484,13 +491,19 @@ watch(showPopover, (open) => {
 
 const speedUnitOptions = computed(speedUnits)
 const panelScale = ref(readAndroidFloatOrbPanelScale())
+const orbOptions = ref<AndroidFloatOrbOptions>(readAndroidFloatOrbOptions())
 
 function refreshPanelScale(): void {
   panelScale.value = readAndroidFloatOrbPanelScale()
 }
 
+function refreshOrbOptions(): void {
+  orbOptions.value = readAndroidFloatOrbOptions()
+}
+
 function openPopover() {
   refreshPanelScale()
+  refreshOrbOptions()
   const dl = parseSpeedLimitValue(preferenceStore.config.maxOverallDownloadLimit)
   const ul = parseSpeedLimitValue(preferenceStore.config.maxOverallUploadLimit)
   popoverDlValue.value = dl.num
@@ -746,7 +759,7 @@ function handleRestartEngine() {
               </div>
             </div>
 
-            <div class="speed-hero">
+            <div v-if="orbOptions.showSession" class="speed-hero">
               <div class="hero-block">
                 <span class="hero-label">{{ t('task.task-download-speed') }}</span>
                 <strong class="hero-value"
@@ -761,7 +774,7 @@ function handleRestartEngine() {
               </div>
             </div>
 
-            <div class="status-grid">
+            <div v-if="orbOptions.showCounts" class="status-grid">
               <div class="status-cell">
                 <span class="status-label">{{ t('task.status-active') }}</span>
                 <strong class="status-value">{{ stat.numActive }}</strong>
@@ -781,7 +794,7 @@ function handleRestartEngine() {
               </div>
             </div>
 
-            <div v-if="buildInfo.info.lan" class="lan-peers">
+            <div v-if="buildInfo.info.lan && orbOptions.showLanDevices" class="lan-peers">
               <div class="lan-peers__head">
                 <span class="status-label">{{ t('app.speedometer-lan-devices') }}</span>
                 <span>{{ onlinePeers.length }}</span>
@@ -797,7 +810,7 @@ function handleRestartEngine() {
               <span v-else class="lan-peers__empty">{{ t('app.speedometer-lan-none') }}</span>
             </div>
 
-            <div class="quick-actions">
+            <div v-if="orbOptions.showQuickActions" class="quick-actions">
               <NButton
                 size="small"
                 secondary
@@ -826,7 +839,7 @@ function handleRestartEngine() {
               </NButton>
             </div>
 
-            <div class="limit-card">
+            <div v-if="orbOptions.showSpeedLimit" class="limit-card">
               <div
                 class="limit-card-head"
                 role="button"

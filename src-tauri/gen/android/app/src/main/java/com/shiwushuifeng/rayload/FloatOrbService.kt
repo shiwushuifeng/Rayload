@@ -407,6 +407,9 @@ class FloatOrbService : Service() {
     val showCurrent: Boolean = true,
     val showHistory: Boolean = true,
     val showTaskList: Boolean = true,
+    val showQuickActions: Boolean = true,
+    val showLanDevices: Boolean = true,
+    val showSpeedLimit: Boolean = true,
   )
 
   /** Writes a pause/resume request for the Rust pump to drain. */
@@ -530,6 +533,9 @@ class FloatOrbService : Service() {
         .put("showCurrent", options.showCurrent)
         .put("showHistory", options.showHistory)
         .put("showTaskList", options.showTaskList)
+        .put("showQuickActions", options.showQuickActions)
+        .put("showLanDevices", options.showLanDevices)
+        .put("showSpeedLimit", options.showSpeedLimit)
         .toString()
 
     fun setOptions(context: Context, raw: String): Boolean =
@@ -541,6 +547,9 @@ class FloatOrbService : Service() {
           showCurrent = json.optBoolean("showCurrent", true),
           showHistory = json.optBoolean("showHistory", true),
           showTaskList = json.optBoolean("showTaskList", true),
+          showQuickActions = json.optBoolean("showQuickActions", true),
+          showLanDevices = json.optBoolean("showLanDevices", true),
+          showSpeedLimit = json.optBoolean("showSpeedLimit", true),
         )
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
           .edit()
@@ -561,6 +570,9 @@ class FloatOrbService : Service() {
           showCurrent = json.optBoolean("showCurrent", true),
           showHistory = json.optBoolean("showHistory", true),
           showTaskList = json.optBoolean("showTaskList", true),
+          showQuickActions = json.optBoolean("showQuickActions", true),
+          showLanDevices = json.optBoolean("showLanDevices", true),
+          showSpeedLimit = json.optBoolean("showSpeedLimit", true),
         )
       }.getOrDefault(OrbOptions())
     }

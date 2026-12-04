@@ -20,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.abs
 
 /**
@@ -423,30 +424,56 @@ class FloatOrbWebOverlay(
     val (screenWidth, screenHeight) = screenSize()
     val touchWidth = dp(24f).toInt().coerceAtLeast(1)
     val touchHeight = dp(48f).toInt().coerceAtLeast(1)
-    val pillWidth = dp(8f).toInt().coerceAtLeast(1)
-    val pillHeight = dp(36f).toInt().coerceAtLeast(1)
+    val tabWidth = dp(12f).toInt().coerceAtLeast(1)
+    val tabHeight = dp(42f).toInt().coerceAtLeast(1)
+    val gripWidth = dp(3f).toInt().coerceAtLeast(1)
+    val gripHeight = dp(18f).toInt().coerceAtLeast(1)
     val x = if (hiddenSide < 0) 0 else (screenWidth - touchWidth).coerceAtLeast(0)
     val y = (hiddenY + baseHeight / 2 - touchHeight / 2)
       .coerceIn(0, (screenHeight - touchHeight).coerceAtLeast(0))
-    val radius = dp(4f)
+
+    val palette = runCatching { JSONObject(FloatOrbService.readThemePalette(context)) }
+      .getOrDefault(JSONObject())
+    val accentColor = parseOpaqueColor(
+      palette.optString("primary").ifBlank { FloatOrbService.readThemeAccent(context) },
+      Color.parseColor("#9E74D5"),
+    )
+    val surfaceColor = parseOpaqueColor(
+      palette.optString("surfaceContainer"),
+      Color.parseColor("#211F22"),
+    )
+    val borderColor = parseOpaqueColor(
+      palette.optString("outlineVariant"),
+      Color.parseColor("#4A454E"),
+    )
+
+    val radius = dp(8f)
     val radii = if (hiddenSide < 0) {
       floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f)
     } else {
       floatArrayOf(radius, radius, 0f, 0f, 0f, 0f, radius, radius)
     }
-    val pill = View(context).apply {
+
+    val grip = View(context).apply {
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(2f)
+        setColor(accentColor)
+      }
+    }
+    val tab = FrameLayout(context).apply {
       background = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadii = radii
-        val accent = runCatching { Color.parseColor(FloatOrbService.readThemeAccent(context)) }
-          .getOrDefault(Color.parseColor("#9E74D5"))
-        setColor(Color.rgb(Color.red(accent), Color.green(accent), Color.blue(accent)))
+        setColor(surfaceColor)
+        setStroke(dp(1f).toInt().coerceAtLeast(1), borderColor)
       }
+      addView(grip, FrameLayout.LayoutParams(gripWidth, gripHeight, Gravity.CENTER))
     }
-    val pillGravity = (if (hiddenSide < 0) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+    val tabGravity = (if (hiddenSide < 0) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
     val handle = FrameLayout(context).apply {
       contentDescription = "Rayload"
-      addView(pill, FrameLayout.LayoutParams(pillWidth, pillHeight, pillGravity))
+      addView(tab, FrameLayout.LayoutParams(tabWidth, tabHeight, tabGravity))
       setOnClickListener { restoreFromEdge() }
     }
     updateGestureExclusion(handle, touchWidth, touchHeight)
@@ -466,6 +493,11 @@ class FloatOrbWebOverlay(
         runCatching { windowManager.addView(view, layout) }
       }
     }
+  }
+
+  private fun parseOpaqueColor(raw: String, fallback: Int): Int {
+    val parsed = runCatching { Color.parseColor(raw.trim()) }.getOrDefault(fallback)
+    return Color.rgb(Color.red(parsed), Color.green(parsed), Color.blue(parsed))
   }
 
   private fun repositionHandle() {
