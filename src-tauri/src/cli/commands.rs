@@ -372,7 +372,11 @@ pub fn add(
     let mut added: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     for url in &urls {
-        match rpc_call::<String>(&settings, "aria2.addUri", vec![json!([url]), json!(options)]) {
+        match rpc_call::<String>(
+            &settings,
+            "aria2.addUri",
+            vec![json!([url]), json!(options)],
+        ) {
             Ok(gid) => {
                 if !json_output && !super::style::quiet() {
                     println!("Added {gid}\t{url}");

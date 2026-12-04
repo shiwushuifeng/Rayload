@@ -47,7 +47,7 @@
     open: 'Open Rayload',
     close: 'Close',
     current: 'Current task',
-    remaining: 'left',
+    etaLeft: 'left',
     idle: 'Idle',
     paused: 'Paused',
     waitingState: 'Waiting',
@@ -70,7 +70,7 @@
     open: '打开 Rayload',
     close: '关闭',
     current: '当前任务',
-    remaining: '剩余',
+    etaLeft: '剩余',
     idle: '空闲',
     paused: '已暂停',
     waitingState: '等待中',
@@ -163,6 +163,14 @@
     text('capsuleDownload', formatSpeed(down))
     text('capsuleUpload', formatSpeed(up))
     text('collapsedDownload', formatSpeed(down))
+
+    if (!state.expanded) {
+      reportSize()
+      return
+    }
+
+    const activeCount = number(data.activeCount, active ? 1 : 0)
+    const waitingCount = number(data.waitingCount, data.paused ? count : 0)
     text('panelEyebrow', L.live)
     text('downloadLabel', L.download)
     text('uploadLabel', L.upload)
@@ -171,8 +179,8 @@
     text('progressLabel', L.progress)
     text('heroDownload', formatSpeed(down))
     text('heroUpload', formatSpeed(up))
-    text('activeValue', String(number(data.activeCount, active ? 1 : 0)))
-    text('waitingValue', String(number(data.waitingCount, data.paused ? count : 0)))
+    text('activeValue', String(activeCount))
+    text('waitingValue', String(waitingCount))
     text('progressValue', `${Math.round(number(data.progress, 0))}%`)
     text('networkLabel', statusText(data))
     text('pauseAll', L.pauseAll)
@@ -190,16 +198,33 @@
     text('historyTotal', formatBytes(data.historyTotalBytes))
     text('historyTasks', String(number(data.historyTasks, 0)))
 
+    const pauseAllBtn = document.getElementById('pauseAll')
+    const resumeAllBtn = document.getElementById('resumeAll')
+    const hasPausable =
+      activeCount > 0 ||
+      tasks.some(function (task) {
+        return task.status === 'active' || task.status === 'waiting'
+      }) ||
+      (count > 0 && !data.paused)
+    const hasResumable =
+      !!data.paused ||
+      tasks.some(function (task) {
+        return task.status === 'paused'
+      }) ||
+      waitingCount > 0
+    if (pauseAllBtn) pauseAllBtn.disabled = !hasPausable
+    if (resumeAllBtn) resumeAllBtn.disabled = !hasResumable
+
     sessionBlock.hidden = options.showSession === false
     countsBlock.hidden = options.showCounts === false
     historyBlock.hidden = options.showHistory === false
-    taskListBlock.hidden = options.showTaskList === false
+    taskListBlock.hidden = options.showTaskList === false || tasks.length === 0
 
     document.documentElement.style.setProperty(
       '--panel-scale',
       String(number(data.panelScale, 0.75)),
     )
-    if (state.expanded) positionPanel()
+    positionPanel()
 
     const first = tasks[0]
     const showCurrent = !!first && options.showCurrent !== false
@@ -209,7 +234,7 @@
       text('taskName', first.name || first.gid || L.current)
       text(
         'taskMeta',
-        `${Math.round(number(first.progress, 0))}% · ${formatRemaining(first.eta)} ${L.remaining}`,
+        `${Math.round(number(first.progress, 0))}% · ${formatRemaining(first.eta)} ${L.etaLeft}`,
       )
       const bar = document.getElementById('taskProgressBar')
       if (bar) bar.style.width = `${Math.max(0, Math.min(100, number(first.progress, 0)))}%`
@@ -218,7 +243,26 @@
     }
 
     renderTasks(tasks)
-    reportSize()
+  }
+
+  function createTaskRow(gid) {
+    const row = document.createElement('div')
+    row.className = 'task-row'
+    row.dataset.gid = gid
+    const name = document.createElement('span')
+    name.className = 'task-row-name'
+    const meta = document.createElement('span')
+    meta.className = 'task-row-meta'
+    const action = document.createElement('button')
+    action.type = 'button'
+    action.addEventListener('click', function (event) {
+      event.stopPropagation()
+      const command = action.dataset.command
+      const targetGid = action.dataset.gid
+      if (command && targetGid) bridgeCommand(command, [targetGid])
+    })
+    row.append(name, meta, action)
+    return row
   }
 
   function renderTasks(tasks) {
@@ -226,31 +270,41 @@
     const visible = tasks.slice(0, 3)
     taskList.hidden = visible.length === 0
     if (visible.length === 0) {
-      taskList.replaceChildren()
+      if (taskList.childElementCount > 0) taskList.replaceChildren()
       return
     }
-    const nodes = visible.map(function (task) {
-      const row = document.createElement('div')
-      row.className = 'task-row'
-      const name = document.createElement('span')
-      name.className = 'task-row-name'
-      name.textContent = task.name || task.gid || 'Task'
-      const meta = document.createElement('span')
-      meta.className = 'task-row-meta'
-      meta.textContent = `${Math.round(number(task.progress, 0))}%`
-      const action = document.createElement('button')
-      action.type = 'button'
-      action.setAttribute('aria-label', task.status === 'paused' ? 'Resume' : 'Pause')
-      action.textContent = task.status === 'paused' ? '▶' : 'Ⅱ'
-      action.addEventListener('click', function (event) {
-        event.stopPropagation()
-        const command = task.status === 'paused' ? 'resume' : 'pause'
-        bridgeCommand(command, [task.gid])
-      })
-      row.append(name, meta, action)
+    const existing = new Map()
+    Array.from(taskList.children).forEach(function (child) {
+      if (child.dataset && child.dataset.gid) existing.set(child.dataset.gid, child)
+    })
+    const desired = visible.map(function (task) {
+      const gid = String(task.gid || '')
+      const row = existing.get(gid) || createTaskRow(gid)
+      existing.delete(gid)
+      const name = row.children[0]
+      const meta = row.children[1]
+      const action = row.children[2]
+      const label = task.name || gid || 'Task'
+      const progressText = `${Math.round(number(task.progress, 0))}%`
+      const isPaused = task.status === 'paused'
+      const command = isPaused ? 'resume' : 'pause'
+      const ariaLabel = isPaused ? 'Resume' : 'Pause'
+      const glyph = isPaused ? '▶' : 'Ⅱ'
+      if (name.textContent !== label) name.textContent = label
+      if (meta.textContent !== progressText) meta.textContent = progressText
+      if (action.dataset.command !== command) action.dataset.command = command
+      if (action.dataset.gid !== gid) action.dataset.gid = gid
+      if (action.getAttribute('aria-label') !== ariaLabel) action.setAttribute('aria-label', ariaLabel)
+      if (action.textContent !== glyph) action.textContent = glyph
       return row
     })
-    taskList.replaceChildren.apply(taskList, nodes)
+    existing.forEach(function (stale) {
+      stale.remove()
+    })
+    desired.forEach(function (row, index) {
+      const current = taskList.children[index]
+      if (current !== row) taskList.insertBefore(row, current || null)
+    })
   }
 
   function bridgeStatus() {
@@ -320,8 +374,8 @@
 
   function openPanel() {
     if (state.expanded) return
-    positionPanel()
     state.expanded = true
+    render()
     document.body.classList.add('expanded')
     if (bridge && typeof bridge.setExpanded === 'function') bridge.setExpanded(true)
   }
@@ -394,7 +448,16 @@
   })
 
   capsule.addEventListener('pointercancel', function () {
+    if (!state.dragging) return
     state.dragging = false
+    state.moved = false
+    if (bridge && typeof bridge.dragEnd === 'function') {
+      try {
+        bridge.dragEnd()
+      } catch (_) {
+        /* ignore */
+      }
+    }
   })
 
   capsule.addEventListener('click', function (event) {

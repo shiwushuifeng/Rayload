@@ -47,6 +47,8 @@ struct OrbStatus {
     paused: bool,
     waiting: bool,
     count: usize,
+    active_count: usize,
+    waiting_count: usize,
     progress: u64,
     speed: u64,
     upload_speed: u64,
@@ -58,6 +60,60 @@ struct OrbStatus {
     history_tasks: u64,
     tasks: Vec<OrbTask>,
     updated_at: u64,
+}
+
+/// Builds the serializable snapshot published to the native overlay.
+fn build_status(
+    stat: &StatUpdate,
+    tasks: &[Aria2Task],
+    history: HistorySnapshot,
+    updated_at: u64,
+) -> OrbStatus {
+    let active = stat.num_active > 0;
+    let paused = !tasks.is_empty() && tasks.iter().all(|task| task.status == "paused");
+    let waiting = !active && stat.num_waiting > 0;
+    let progress = crate::services::stat::task_progress(tasks).unwrap_or(0);
+
+    let (total, downloaded) = tasks.iter().fold((0u64, 0u64), |(total, done), task| {
+        (
+            total.saturating_add(parse_u64(&task.total_length)),
+            done.saturating_add(parse_u64(&task.completed_length)),
+        )
+    });
+
+    // Compute counts across the full queue before truncating the preview list.
+    let count = tasks.len();
+    let active_count = tasks.iter().filter(|task| task.status == "active").count();
+    let waiting_count = tasks
+        .iter()
+        .filter(|task| matches!(task.status.as_str(), "waiting" | "paused"))
+        .count();
+    let preview_tasks = tasks.iter().map(orb_task).take(8).collect::<Vec<_>>();
+
+    OrbStatus {
+        version: 4,
+        // The service only runs while the user has the orb enabled. Keep it
+        // visible even with an empty queue so the switch has immediate,
+        // discoverable feedback; the Kotlin side renders an idle glyph.
+        visible: true,
+        active,
+        paused,
+        waiting,
+        count,
+        active_count,
+        waiting_count,
+        progress,
+        speed: if active { stat.download_speed } else { 0 },
+        upload_speed: if active { stat.upload_speed } else { 0 },
+        downloaded,
+        total,
+        remaining: total.saturating_sub(downloaded),
+        history_today_bytes: history.today_bytes,
+        history_total_bytes: history.total_bytes,
+        history_tasks: history.tasks,
+        tasks: preview_tasks,
+        updated_at,
+    }
 }
 
 /// Writes the current aggregate status; a no-op outside Android.
@@ -73,47 +129,11 @@ fn publish_android(app: &AppHandle, stat: &StatUpdate, tasks: &[Aria2Task]) {
     use std::time::{SystemTime, UNIX_EPOCH};
     use tauri::Manager;
 
-    let active = stat.num_active > 0;
-    let paused = !tasks.is_empty() && tasks.iter().all(|task| task.status == "paused");
-    let waiting = !active && stat.num_waiting > 0;
-    let progress = crate::services::stat::task_progress(tasks).unwrap_or(0);
     let updated_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0);
-
-    let (total, downloaded) = tasks.iter().fold((0u64, 0u64), |(total, done), task| {
-        (
-            total.saturating_add(parse_u64(&task.total_length)),
-            done.saturating_add(parse_u64(&task.completed_length)),
-        )
-    });
-    let history = history_snapshot();
-
-    let tasks = tasks.iter().map(orb_task).take(8).collect::<Vec<_>>();
-
-    let status = OrbStatus {
-        version: 3,
-        // The service only runs while the user has the orb enabled. Keep it
-        // visible even with an empty queue so the switch has immediate,
-        // discoverable feedback; the Kotlin side renders an idle glyph.
-        visible: true,
-        active,
-        paused,
-        waiting,
-        count: tasks.len(),
-        progress,
-        speed: if active { stat.download_speed } else { 0 },
-        upload_speed: if active { stat.upload_speed } else { 0 },
-        downloaded,
-        total,
-        remaining: total.saturating_sub(downloaded),
-        history_today_bytes: history.today_bytes,
-        history_total_bytes: history.total_bytes,
-        history_tasks: history.tasks,
-        tasks,
-        updated_at,
-    };
+    let status = build_status(stat, tasks, history_snapshot(), updated_at);
 
     let Ok(base) = app.path().app_local_data_dir() else {
         return;
@@ -245,6 +265,39 @@ fn task_name(task: &Aria2Task) -> String {
     task.gid.clone()
 }
 
+/// Resolves which task GIDs should receive a pause/resume command.
+///
+/// For bulk pause, waiting tasks are ordered before active ones so aria2 does
+/// not promote a queued download into an active slot while pausing.
+fn resolve_command_gids<'a>(
+    action: &str,
+    requested: &'a [String],
+    tasks: &'a [Aria2Task],
+) -> Vec<&'a str> {
+    if requested.is_empty() {
+        return match action {
+            "pause" => tasks
+                .iter()
+                .filter(|task| task.status == "waiting")
+                .chain(tasks.iter().filter(|task| task.status == "active"))
+                .map(|task| task.gid.as_str())
+                .collect(),
+            "resume" => tasks
+                .iter()
+                .filter(|task| task.status == "paused")
+                .map(|task| task.gid.as_str())
+                .collect(),
+            _ => Vec::new(),
+        };
+    }
+
+    requested
+        .iter()
+        .map(String::as_str)
+        .filter(|gid| tasks.iter().any(|task| task.gid == *gid))
+        .collect()
+}
+
 /// Applies pause/resume commands queued by the native overlay.
 ///
 /// The overlay only gets a read-only JSON snapshot, so actions are written to
@@ -293,30 +346,7 @@ async fn drain_android(
     let Ok(command) = serde_json::from_slice::<Command>(&raw) else {
         return;
     };
-    let paused: Vec<&str> = tasks
-        .iter()
-        .filter(|task| task.status == "paused")
-        .map(|task| task.gid.as_str())
-        .collect();
-    let active: Vec<&str> = tasks
-        .iter()
-        .filter(|task| task.status == "active")
-        .map(|task| task.gid.as_str())
-        .collect();
-    let gids = if command.gids.is_empty() {
-        match command.action.as_str() {
-            "pause" => active,
-            "resume" => paused,
-            _ => return,
-        }
-    } else {
-        command
-            .gids
-            .iter()
-            .map(String::as_str)
-            .filter(|gid| tasks.iter().any(|task| task.gid == *gid))
-            .collect()
-    };
+    let gids = resolve_command_gids(command.action.as_str(), &command.gids, tasks);
     for gid in gids {
         let result = match command.action.as_str() {
             "pause" => aria2.pause(gid).await,
@@ -326,5 +356,77 @@ async fn drain_android(
         if let Err(error) = result {
             log::warn!("float orb: {gid} {} failed: {error}", command.action);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_task(gid: &str, status: &str, total: u64, completed: u64) -> Aria2Task {
+        Aria2Task {
+            gid: gid.to_string(),
+            status: status.to_string(),
+            total_length: total.to_string(),
+            completed_length: completed.to_string(),
+            download_speed: "100".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn build_status_preserves_full_counts_when_queue_exceeds_preview_limit() {
+        let mut tasks = Vec::new();
+        for idx in 0..4 {
+            tasks.push(sample_task(&format!("a{idx}"), "active", 1000, 500));
+        }
+        for idx in 0..5 {
+            tasks.push(sample_task(&format!("w{idx}"), "waiting", 1000, 0));
+        }
+        for idx in 0..3 {
+            tasks.push(sample_task(&format!("p{idx}"), "paused", 1000, 200));
+        }
+        let stat = StatUpdate {
+            download_speed: 4096,
+            upload_speed: 512,
+            num_active: 4,
+            num_waiting: 8,
+            ..Default::default()
+        };
+
+        let status = build_status(&stat, &tasks, HistorySnapshot::default(), 12345);
+        assert_eq!(status.count, 12);
+        assert_eq!(status.active_count, 4);
+        assert_eq!(status.waiting_count, 8);
+        assert_eq!(status.tasks.len(), 8);
+    }
+
+    #[test]
+    fn resolve_command_gids_pauses_waiting_before_active_on_pause_all() {
+        let tasks = vec![
+            sample_task("a1", "active", 100, 50),
+            sample_task("w1", "waiting", 100, 0),
+            sample_task("p1", "paused", 100, 20),
+            sample_task("a2", "active", 100, 10),
+        ];
+
+        let gids = resolve_command_gids("pause", &[], &tasks);
+        assert_eq!(gids, vec!["w1", "a1", "a2"]);
+    }
+
+    #[test]
+    fn resolve_command_gids_resumes_paused_and_filters_unknown_gids() {
+        let tasks = vec![
+            sample_task("a1", "active", 100, 50),
+            sample_task("p1", "paused", 100, 20),
+        ];
+
+        assert_eq!(resolve_command_gids("resume", &[], &tasks), vec!["p1"]);
+        let requested = vec!["p1".to_string(), "stale-gid".to_string()];
+        assert_eq!(
+            resolve_command_gids("resume", &requested, &tasks),
+            vec!["p1"]
+        );
+        assert!(resolve_command_gids("remove", &[], &tasks).is_empty());
     }
 }

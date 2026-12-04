@@ -1,20 +1,27 @@
 package com.shiwushuifeng.rayload
 
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -30,39 +37,100 @@ class FloatOrbService : Service() {
   private lateinit var windowManager: WindowManager
   private var webOverlay: FloatOrbWebOverlay? = null
   @Volatile private var lastStatus: OrbStatus? = null
+  @Volatile private var destroyed = false
   private var stalePollCount = 0
+  private var pollInFlight = false
   private val handler = Handler(Looper.getMainLooper())
+  private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
-  private val poll = object : Runnable {
+  private val screenReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (destroyed) return
+      when (intent?.action) {
+        Intent.ACTION_SCREEN_OFF -> {
+          handler.removeCallbacks(poll)
+          hideOrb()
+        }
+        Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+          if (isEnabled(this@FloatOrbService) && isScreenInteractiveAndUnlocked()) {
+            stalePollCount = 0
+            handler.removeCallbacks(poll)
+            handler.post(poll)
+          }
+        }
+      }
+    }
+  }
+
+  private val poll: Runnable = object : Runnable {
     override fun run() {
+      if (destroyed) return
       if (!isEnabled(this@FloatOrbService)) {
         stopSelf()
         return
       }
+      if (!isScreenInteractiveAndUnlocked()) {
+        hideOrb()
+        return
+      }
       if (!Settings.canDrawOverlays(this@FloatOrbService)) {
         hideOrb()
-      } else {
-        val status = readStatus()
-        if (status == null || !status.fresh) {
-          hideOrb()
-          stalePollCount += 1
-          if (stalePollCount >= MAX_STALE_POLLS) {
-            stopSelf()
-            return
-          }
-        } else {
-          stalePollCount = 0
-          lastStatus = status
-          showOrb()
-        }
+        handler.postDelayed(this, STATUS_INTERVAL_MS)
+        return
       }
-      handler.postDelayed(this, STATUS_INTERVAL_MS)
+      if (pollInFlight) {
+        handler.postDelayed(this, STATUS_INTERVAL_MS)
+        return
+      }
+      pollInFlight = true
+      runCatching {
+        ioExecutor.execute {
+          val status = readStatus()
+          handler.post {
+            pollInFlight = false
+            if (destroyed) return@post
+            if (!isEnabled(this@FloatOrbService)) {
+              stopSelf()
+              return@post
+            }
+            if (!isScreenInteractiveAndUnlocked()) {
+              hideOrb()
+              return@post
+            }
+            if (status == null || !status.fresh) {
+              hideOrb()
+              stalePollCount += 1
+              if (stalePollCount >= MAX_STALE_POLLS) {
+                stopSelf()
+                return@post
+              }
+            } else {
+              stalePollCount = 0
+              lastStatus = status
+              showOrb()
+            }
+            handler.postDelayed(poll, STATUS_INTERVAL_MS)
+          }
+        }
+      }.onFailure {
+        pollInFlight = false
+      }
     }
   }
 
   override fun onCreate() {
     super.onCreate()
     windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_OFF)
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(Intent.ACTION_USER_PRESENT)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      registerReceiver(screenReceiver, filter)
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -72,7 +140,11 @@ class FloatOrbService : Service() {
     }
     stalePollCount = 0
     handler.removeCallbacks(poll)
-    handler.post(poll)
+    if (isScreenInteractiveAndUnlocked()) {
+      handler.post(poll)
+    } else {
+      hideOrb()
+    }
     return START_NOT_STICKY
   }
 
@@ -82,9 +154,20 @@ class FloatOrbService : Service() {
   }
 
   override fun onDestroy() {
-    handler.removeCallbacks(poll)
+    destroyed = true
+    runCatching { unregisterReceiver(screenReceiver) }
+    handler.removeCallbacksAndMessages(null)
+    ioExecutor.shutdownNow()
     hideOrb()
     super.onDestroy()
+  }
+
+  private fun isScreenInteractiveAndUnlocked(): Boolean {
+    val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val interactive = power?.isInteractive ?: true
+    val locked = keyguard?.isKeyguardLocked ?: false
+    return interactive && !locked
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -165,7 +248,8 @@ class FloatOrbService : Service() {
     return runCatching {
       val json = JSONObject(file.readText())
       val updatedAt = json.optLong("updatedAt", 0L)
-      val fresh = updatedAt > 0 && System.currentTimeMillis() - updatedAt in 0..STATUS_TTL_MS
+      val age = System.currentTimeMillis() - updatedAt
+      val fresh = updatedAt > 0 && age in -CLOCK_SKEW_TOLERANCE_MS..STATUS_TTL_MS
       val tasks = mutableListOf<OrbTask>()
       json.optJSONArray("tasks")?.let { array ->
         for (index in 0 until array.length()) {
@@ -183,11 +267,23 @@ class FloatOrbService : Service() {
           )
         }
       }
+      val fallbackActive = tasks.count { it.status == "active" }
+      val fallbackWaiting = tasks.count { it.status == "waiting" || it.status == "paused" }
       OrbStatus(
         visible = json.optBoolean("visible", false),
         active = json.optBoolean("active", false),
         paused = json.optBoolean("paused", false),
         count = json.optInt("count", 0).coerceAtLeast(0),
+        activeCount = if (json.has("activeCount")) {
+          json.optInt("activeCount", fallbackActive).coerceAtLeast(0)
+        } else {
+          fallbackActive
+        },
+        waitingCount = if (json.has("waitingCount")) {
+          json.optInt("waitingCount", fallbackWaiting).coerceAtLeast(0)
+        } else {
+          fallbackWaiting
+        },
         progress = json.optInt("progress", 0).coerceIn(0, 100),
         speed = json.optLong("speed", 0L).coerceAtLeast(0L),
         uploadSpeed = json.optLong("uploadSpeed", 0L).coerceAtLeast(0L),
@@ -240,8 +336,8 @@ class FloatOrbService : Service() {
     json.put("historyTodayBytes", status.historyTodayBytes)
     json.put("historyTotalBytes", status.historyTotalBytes)
     json.put("historyTasks", status.historyTasks)
-    json.put("activeCount", status.tasks.count { it.status == "active" })
-    json.put("waitingCount", status.tasks.count { it.status == "waiting" || it.status == "paused" })
+    json.put("activeCount", status.activeCount)
+    json.put("waitingCount", status.waitingCount)
     val tasks = JSONArray()
     status.tasks.take(5).forEach { task ->
       tasks.put(
@@ -289,6 +385,8 @@ class FloatOrbService : Service() {
     val active: Boolean,
     val paused: Boolean,
     val count: Int,
+    val activeCount: Int,
+    val waitingCount: Int,
     val progress: Int,
     val speed: Long,
     val uploadSpeed: Long,
@@ -341,6 +439,7 @@ class FloatOrbService : Service() {
     private const val PANEL_SCALE_MAX = 1.00f
     private const val STATUS_INTERVAL_MS = 1_000L
     private const val STATUS_TTL_MS = 5_000L
+    private const val CLOCK_SKEW_TOLERANCE_MS = 5_000L
     private const val MAX_STALE_POLLS = 15
     private val THEME_COLOR = Regex("^#[0-9A-Fa-f]{6}$")
 

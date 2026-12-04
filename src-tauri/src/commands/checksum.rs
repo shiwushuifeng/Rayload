@@ -212,7 +212,9 @@ pub(crate) fn compute_digests(
 
     loop {
         if cancellation_requested(request_id) {
-            return Err(AppError::InvalidInput("Checksum calculation cancelled".into()));
+            return Err(AppError::InvalidInput(
+                "Checksum calculation cancelled".into(),
+            ));
         }
         let read = file.read(&mut buffer)?;
         if read == 0 {
@@ -341,7 +343,9 @@ pub async fn file_digests(
 
 /// Drops every cached digest and reports how many rows were removed.
 #[tauri::command]
-pub async fn clear_checksum_cache(state: tauri::State<'_, DatabaseState>) -> Result<usize, AppError> {
+pub async fn clear_checksum_cache(
+    state: tauri::State<'_, DatabaseState>,
+) -> Result<usize, AppError> {
     state.0.clear_cached_digests().await
 }
 
@@ -355,7 +359,11 @@ pub async fn export_checksum_file(
     let parsed = ChecksumAlgorithm::parse(&algorithm)
         .ok_or_else(|| AppError::InvalidInput(format!("Unsupported algorithm: {algorithm}")))?;
     let digest = digest.trim().to_ascii_lowercase();
-    if digest.is_empty() || !digest.chars().all(|character| character.is_ascii_hexdigit()) {
+    if digest.is_empty()
+        || !digest
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    {
         return Err(AppError::InvalidInput("Digest must be hexadecimal".into()));
     }
     let source = PathBuf::from(&path);
@@ -449,9 +457,10 @@ pub async fn online_checksum_lookup(
     }
     if let Some(digest) = sha256.filter(|value| !value.trim().is_empty()) {
         if let Some(entry) = circl_lookup("sha256", digest.trim()).await? {
-            if !entries.iter().any(|existing| {
-                existing.sha256.is_some() && existing.sha256 == entry.sha256
-            }) {
+            if !entries
+                .iter()
+                .any(|existing| existing.sha256.is_some() && existing.sha256 == entry.sha256)
+            {
                 entries.push(entry);
             }
         }

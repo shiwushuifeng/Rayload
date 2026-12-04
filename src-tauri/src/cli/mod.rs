@@ -431,7 +431,9 @@ fn init_logger(verbose: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::api::{AUTH_PREFIX as AUTH, NOT_RUNNING_PREFIX as NOT_RUNNING, NO_RESPONSE_PREFIX as NO_RESPONSE};
+    use crate::cli::api::{
+        AUTH_PREFIX as AUTH, NOT_RUNNING_PREFIX as NOT_RUNNING, NO_RESPONSE_PREFIX as NO_RESPONSE,
+    };
 
     #[test]
     fn documented_short_flags_are_dispatch_commands() {
@@ -443,7 +445,10 @@ mod tests {
 
     #[test]
     fn exit_codes_separate_failure_kinds() {
-        assert_eq!(exit_code_for(&format!("{NOT_RUNNING}: connection refused")), 3);
+        assert_eq!(
+            exit_code_for(&format!("{NOT_RUNNING}: connection refused")),
+            3
+        );
         assert_eq!(exit_code_for(&format!("{NO_RESPONSE}: timeout")), 3);
         assert_eq!(exit_code_for(&format!("{AUTH}: HTTP 401")), 5);
         assert_eq!(exit_code_for("no task matches 'abc'"), 4);
@@ -466,7 +471,9 @@ mod tests {
         let from_file = Cli::try_parse_from(["ray", "add", "--input-file", "urls.txt"])
             .expect("input file parses");
         match from_file.command {
-            Some(Command::Add { input_file, urls, .. }) => {
+            Some(Command::Add {
+                input_file, urls, ..
+            }) => {
                 assert!(urls.is_empty());
                 assert_eq!(input_file.as_deref().unwrap().to_string_lossy(), "urls.txt");
             }
@@ -516,7 +523,11 @@ mod tests {
         }
         let defaults = Cli::try_parse_from(["ray", "watch"]).expect("watch defaults parse");
         match defaults.command {
-            Some(Command::Watch { target, interval_ms, .. }) => {
+            Some(Command::Watch {
+                target,
+                interval_ms,
+                ..
+            }) => {
                 assert!(target.is_none());
                 assert_eq!(interval_ms, 1000);
             }

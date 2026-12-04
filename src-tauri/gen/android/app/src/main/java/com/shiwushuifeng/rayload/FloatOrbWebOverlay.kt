@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -17,6 +18,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import org.json.JSONArray
 import kotlin.math.abs
 
@@ -80,6 +82,7 @@ class FloatOrbWebOverlay(
     val layout = layoutParams(width, height, initialX, initialY)
     return try {
       windowManager.addView(view, layout)
+      updateGestureExclusion(view, width, height)
       webView = view
       params = layout
       true
@@ -95,6 +98,7 @@ class FloatOrbWebOverlay(
   }
 
   fun hide() {
+    handler.removeCallbacksAndMessages(null)
     removeHandle()
     val view = webView ?: return
     webView = null
@@ -107,7 +111,13 @@ class FloatOrbWebOverlay(
     collapsedSide = 0
     fullWidth = 0
     runCatching { windowManager.removeView(view) }
-    runCatching { view.destroy() }
+    runCatching {
+      view.removeJavascriptInterface("RayloadOverlay")
+      view.stopLoading()
+      view.onPause()
+      view.loadUrl("about:blank")
+      view.destroy()
+    }
   }
 
   fun collapse() {
@@ -120,18 +130,26 @@ class FloatOrbWebOverlay(
 
   fun onConfigurationChanged() {
     if (hiddenToEdge) {
-      restoreFromEdge()
+      repositionHandle()
       return
     }
     val layout = params ?: return
     val view = webView ?: return
     val (screenWidth, screenHeight) = screenSize()
     if (expanded) {
+      val anchorWidth = if (savedWidth > 0) savedWidth else baseWidth
+      val anchorHeight = if (savedHeight > 0) savedHeight else baseHeight
+      savedX = savedX.coerceIn(0, (screenWidth - anchorWidth).coerceAtLeast(0))
+      savedY = savedY.coerceIn(0, (screenHeight - anchorHeight).coerceAtLeast(0))
       layout.width = screenWidth
       layout.height = screenHeight
       layout.x = 0
       layout.y = 0
-    } else if (collapsed) {
+      runCatching { windowManager.updateViewLayout(view, layout) }
+      sendAnchor(view, screenWidth, screenHeight)
+      return
+    }
+    if (collapsed) {
       layout.width = dp(100f).toInt()
       layout.height = baseHeight
       layout.x = if (collapsedSide < 0) 0 else (screenWidth - layout.width).coerceAtLeast(0)
@@ -141,6 +159,7 @@ class FloatOrbWebOverlay(
       layout.y = layout.y.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     }
     runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, layout.width, layout.height)
   }
 
   @SuppressLint("SetJavaScriptEnabled")
@@ -212,6 +231,7 @@ class FloatOrbWebOverlay(
     baseWidth = width
     baseHeight = height
     runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, width, height)
   }
 
   private fun setExpanded(value: Boolean) {
@@ -237,15 +257,30 @@ class FloatOrbWebOverlay(
     expanded = value
     runCatching { windowManager.updateViewLayout(view, layout) }
     if (value) {
-      val anchor =
-        """{"x":${savedX / density},"y":${savedY / density},"w":${savedWidth / density},"h":${savedHeight / density},"screenW":${screenWidth / density},"screenH":${screenHeight / density}}"""
-      view.post {
-        view.evaluateJavascript(
-          "window.__rayloadSetAnchor && window.__rayloadSetAnchor($anchor)",
-          null,
-        )
-      }
+      updateGestureExclusion(view, 0, 0)
+      sendAnchor(view, screenWidth, screenHeight)
+    } else {
+      updateGestureExclusion(view, layout.width, layout.height)
     }
+  }
+
+  private fun sendAnchor(view: WebView, screenWidth: Int, screenHeight: Int) {
+    val anchorWidth = if (savedWidth > 0) savedWidth else baseWidth
+    val anchorHeight = if (savedHeight > 0) savedHeight else baseHeight
+    val anchor =
+      """{"x":${savedX / density},"y":${savedY / density},"w":${anchorWidth / density},"h":${anchorHeight / density},"screenW":${screenWidth / density},"screenH":${screenHeight / density}}"""
+    view.post {
+      view.evaluateJavascript(
+        "window.__rayloadSetAnchor && window.__rayloadSetAnchor($anchor)",
+        null,
+      )
+    }
+  }
+
+  private fun updateGestureExclusion(view: View, width: Int, height: Int) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val rects = if (width > 0 && height > 0) listOf(Rect(0, 0, width, height)) else emptyList()
+    view.systemGestureExclusionRects = rects
   }
 
   private fun snapToEdge() {
@@ -352,6 +387,7 @@ class FloatOrbWebOverlay(
     layout.height = baseHeight
     layout.x = if (side < 0) 0 else (screenWidth - width).coerceAtLeast(0)
     runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, width, baseHeight)
     view.post {
       view.evaluateJavascript(
         "window.__rayloadSetCollapsed && window.__rayloadSetCollapsed(true,'${if (side < 0) "left" else "right"}')",
@@ -370,6 +406,7 @@ class FloatOrbWebOverlay(
     layout.x = if (collapsedSide < 0) 0 else (screenWidth - width).coerceAtLeast(0)
     collapsed = false
     runCatching { windowManager.updateViewLayout(view, layout) }
+    updateGestureExclusion(view, width, layout.height)
     view.post {
       view.evaluateJavascript(
         "window.__rayloadSetCollapsed && window.__rayloadSetCollapsed(false,'left')",
@@ -394,18 +431,21 @@ class FloatOrbWebOverlay(
     collapsed = false
     collapsedSide = 0
     runCatching { windowManager.removeView(view) }
+    runCatching { view.onPause() }
     showHandle()
   }
 
   private fun showHandle() {
     removeHandle()
     val (screenWidth, screenHeight) = screenSize()
-    val width = dp(8f).toInt().coerceAtLeast(1)
-    val height = dp(36f).toInt()
-    val x = if (hiddenSide < 0) 0 else (screenWidth - width).coerceAtLeast(0)
-    val y = (hiddenY + baseHeight / 2 - height / 2)
-      .coerceIn(0, (screenHeight - height).coerceAtLeast(0))
-    val handle = View(context).apply {
+    val touchWidth = dp(24f).toInt().coerceAtLeast(1)
+    val touchHeight = dp(48f).toInt().coerceAtLeast(1)
+    val pillWidth = dp(8f).toInt().coerceAtLeast(1)
+    val pillHeight = dp(36f).toInt().coerceAtLeast(1)
+    val x = if (hiddenSide < 0) 0 else (screenWidth - touchWidth).coerceAtLeast(0)
+    val y = (hiddenY + baseHeight / 2 - touchHeight / 2)
+      .coerceIn(0, (screenHeight - touchHeight).coerceAtLeast(0))
+    val pill = View(context).apply {
       background = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(4f)
@@ -413,10 +453,15 @@ class FloatOrbWebOverlay(
           .getOrDefault(Color.parseColor("#9E74D5"))
         setColor(Color.argb(0xCC, Color.red(accent), Color.green(accent), Color.blue(accent)))
       }
+    }
+    val pillGravity = (if (hiddenSide < 0) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+    val handle = FrameLayout(context).apply {
       contentDescription = "Rayload"
+      addView(pill, FrameLayout.LayoutParams(pillWidth, pillHeight, pillGravity))
       setOnClickListener { restoreFromEdge() }
     }
-    val layout = layoutParams(width, height, x, y)
+    updateGestureExclusion(handle, touchWidth, touchHeight)
+    val layout = layoutParams(touchWidth, touchHeight, x, y)
     try {
       windowManager.addView(handle, layout)
       handleView = handle
@@ -428,9 +473,21 @@ class FloatOrbWebOverlay(
       val view = webView
       val layout = params
       if (view != null && layout != null) {
+        runCatching { view.onResume() }
         runCatching { windowManager.addView(view, layout) }
       }
     }
+  }
+
+  private fun repositionHandle() {
+    val handle = handleView ?: return
+    val layout = handleParams ?: return
+    val (screenWidth, screenHeight) = screenSize()
+    layout.x = if (hiddenSide < 0) 0 else (screenWidth - layout.width).coerceAtLeast(0)
+    layout.y = (hiddenY + baseHeight / 2 - layout.height / 2)
+      .coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
+    runCatching { windowManager.updateViewLayout(handle, layout) }
+    updateGestureExclusion(handle, layout.width, layout.height)
   }
 
   private fun removeHandle() {
@@ -459,9 +516,11 @@ class FloatOrbWebOverlay(
     collapsedSide = 0
     fullWidth = 0
     dragSessionActive = false
+    runCatching { view.onResume() }
     runCatching {
       if (view.parent == null) windowManager.addView(view, layout) else windowManager.updateViewLayout(view, layout)
     }
+    updateGestureExclusion(view, width, height)
     view.post {
       view.evaluateJavascript("window.__rayloadRestore && window.__rayloadRestore()", null)
     }

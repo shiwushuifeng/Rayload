@@ -312,4 +312,5 @@ jobs:
           files: |
             ${{ env.CLI_PATH }}
             ${{ env.CLI_PATH }}.sha256
+          prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true

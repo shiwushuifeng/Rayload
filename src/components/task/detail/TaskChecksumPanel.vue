@@ -66,7 +66,9 @@ const onlineState = ref<'idle' | 'loading' | 'done' | 'error'>('idle')
 const fileStates = reactive<Record<string, FileChecksumState>>({})
 let calculationToken = 0
 let githubToken = 0
+let fileToken = 0
 let activeRequestId: string | null = null
+const activeFileRequestIds = new Set<string>()
 
 const enabledAlgorithms = computed<ChecksumAlgorithm[]>(() => {
   const configured = preferenceStore.config.checksumAlgorithms
@@ -187,7 +189,7 @@ async function calculate() {
     const result = await calculateFileDigests(targetPath.value, enabledAlgorithms.value, requestId)
     if (token === calculationToken) digests.value = result
     if (token === calculationToken && catalogEnabled.value && isPublishedDigestSource(taskSource.value)) {
-      void loadOnlineDigests(result)
+      void loadOnlineDigests(result, token)
     }
   } catch (error) {
     if (token === calculationToken) {
@@ -212,13 +214,15 @@ async function cancelCalculation() {
   }
 }
 
-async function loadOnlineDigests(result: FileDigests): Promise<void> {
+async function loadOnlineDigests(result: FileDigests, token: number): Promise<void> {
   onlineState.value = 'loading'
   try {
     const entries = await lookupKnownDigest(result.digests.sha1 ?? null, result.digests.sha256 ?? null)
+    if (token !== calculationToken) return
     knownEntries.value = entries
     onlineState.value = 'done'
   } catch (error) {
+    if (token !== calculationToken) return
     logger.debug('TaskChecksum.online', getErrorMessage(error))
     onlineState.value = 'error'
   }
@@ -265,17 +269,34 @@ async function calculateFile(path: string) {
   if (!canVerify.value) return
   const state = (fileStates[path] ??= { computing: false, error: '', result: null })
   if (state.computing) return
+  const token = fileToken
   state.computing = true
   state.error = ''
   const requestId = `checksum-file-${path}-${Date.now()}`
+  activeFileRequestIds.add(requestId)
   try {
-    state.result = await calculateFileDigests(path, enabledAlgorithms.value, requestId)
+    const result = await calculateFileDigests(path, enabledAlgorithms.value, requestId)
+    if (token === fileToken) state.result = result
   } catch (error) {
-    state.error = getErrorMessage(error)
-    logger.warn('TaskChecksum.file', getErrorMessage(error))
+    if (token === fileToken) {
+      state.error = getErrorMessage(error)
+      logger.warn('TaskChecksum.file', getErrorMessage(error))
+    }
   } finally {
-    state.computing = false
+    activeFileRequestIds.delete(requestId)
+    if (token === fileToken) state.computing = false
   }
+}
+
+function cancelActiveCalculations() {
+  if (activeRequestId) {
+    void cancelFileDigests(activeRequestId).catch(() => undefined)
+    activeRequestId = null
+  }
+  for (const requestId of activeFileRequestIds) {
+    void cancelFileDigests(requestId).catch(() => undefined)
+  }
+  activeFileRequestIds.clear()
 }
 
 function fileStateRows(path: string) {
@@ -289,6 +310,11 @@ function fileStateRows(path: string) {
 }
 
 function resetForTask() {
+  calculationToken += 1
+  githubToken += 1
+  fileToken += 1
+  cancelActiveCalculations()
+  computing.value = false
   targetPath.value = ''
   digests.value = null
   computeError.value = ''
@@ -315,13 +341,16 @@ watch(
 )
 
 watch(canVerify, (allowed) => {
-  if (allowed) return
+  if (allowed) {
+    if (!digests.value && !computing.value) autoCalculateForLocalTask()
+    return
+  }
   // A task that restarts (or is removed mid-download) must not keep showing
   // digests of a file that is no longer complete.
   calculationToken += 1
   githubToken += 1
-  if (activeRequestId) void cancelFileDigests(activeRequestId).catch(() => undefined)
-  activeRequestId = null
+  fileToken += 1
+  cancelActiveCalculations()
   computing.value = false
   digests.value = null
   computeError.value = ''
@@ -340,7 +369,9 @@ watch(showFileList, (visible) => {
 onMounted(autoCalculateForLocalTask)
 onBeforeUnmount(() => {
   calculationToken += 1
-  if (activeRequestId) void cancelFileDigests(activeRequestId).catch(() => undefined)
+  githubToken += 1
+  fileToken += 1
+  cancelActiveCalculations()
 })
 </script>
 
