@@ -1225,7 +1225,12 @@
     "install-apk-started": "正在打开安装程序",
     "install-apk-failed": "无法启动安装程序",
     "preview-media": "预览",
-    "remote-removed-offline": "设备离线：已从本机列表移除，远端任务保留"
+    "remote-removed-offline": "设备离线：已从本机列表移除，远端任务保留",
+    "piece-map": "分片分布",
+    "piece-map-show": "展开",
+    "piece-map-hide": "收起",
+    "piece-map-empty": "暂无分片数据",
+    "piece-map-count": "{count} 个分片"
   },
   "media": {
     "probing": "正在探测媒体",

@@ -1,11 +1,20 @@
 <script setup lang="ts">
-/** @fileoverview Visual bitfield progress graphic for download pieces. */
-import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+/** @fileoverview Virtual-scrolling sticky Canvas bitfield progress graphic for download pieces. */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useAppColorTokens } from '@/composables/useColorScheme'
+import {
+  buildPiecePalette,
+  computeGridMetrics,
+  createPieceGridController,
+  type PieceGridLayout,
+} from '@/composables/usePieceGridRenderer'
 
 const props = withDefaults(
   defineProps<{
     bitfield?: string
+    active?: boolean
+    maxHeight?: number
     atomWidth?: number
     atomHeight?: number
     atomGutter?: number
@@ -13,6 +22,8 @@ const props = withDefaults(
   }>(),
   {
     bitfield: '',
+    active: false,
+    maxHeight: 220,
     atomWidth: 8,
     atomHeight: 8,
     atomGutter: 2,
@@ -20,163 +31,209 @@ const props = withDefaults(
   },
 )
 
-const container = ref<HTMLElement>()
-const canvas = ref<HTMLCanvasElement>()
-const containerWidth = ref(300)
+const { t } = useI18n()
 const colorTokens = useAppColorTokens()
 
-function updateWidth() {
-  if (container.value) containerWidth.value = container.value.clientWidth
-}
+const containerRef = ref<HTMLElement>()
+const viewportRef = ref<HTMLElement>()
+const canvasRef = ref<HTMLCanvasElement>()
+const containerWidth = ref(300)
 
-let ro: ResizeObserver | null = null
-onMounted(() => {
-  updateWidth()
-  if (container.value) {
-    ro = new ResizeObserver(() => {
-      updateWidth()
-      nextTick(draw)
-    })
-    ro.observe(container.value)
+const layout = computed<PieceGridLayout>(() => ({
+  atomWidth: props.atomWidth,
+  atomHeight: props.atomHeight,
+  atomGutter: props.atomGutter,
+  atomRadius: props.atomRadius,
+}))
+const palette = computed(() => buildPiecePalette(colorTokens.value))
+
+const cellCount = ref(0)
+const metrics = computed(() => computeGridMetrics(cellCount.value, containerWidth.value, props.maxHeight, layout.value))
+
+const controller = createPieceGridController({
+  getCanvas: () => canvasRef.value,
+  getScrollTop: () => viewportRef.value?.scrollTop ?? 0,
+  getMetrics: () => metrics.value,
+  getLayout: () => layout.value,
+  getPalette: () => palette.value,
+})
+
+// Seed non-reactive Uint8Array before initial mount so Canvas mounts in a single pass.
+const initialSync = controller.syncBitfield(props.bitfield, false)
+cellCount.value = initialSync.cellCount
+
+let resizeObserver: ResizeObserver | null = null
+let boundViewport: HTMLElement | null = null
+let unmounted = false
+
+function updateContainerWidth(): boolean {
+  const width = containerRef.value?.clientWidth ?? 0
+  if (width > 0 && width !== containerWidth.value) {
+    containerWidth.value = width
+    return true
   }
-})
-onBeforeUnmount(() => {
-  ro?.disconnect()
-})
-
-const len = computed(() => props.bitfield.length)
-const atomWG = computed(() => props.atomWidth + props.atomGutter)
-const atomHG = computed(() => props.atomHeight + props.atomGutter)
-
-const columnCount = computed(() => {
-  // A zero-width container during the first paint would otherwise produce a
-  // negative canvas width, which the browser rejects and leaves the previous
-  // (too wide) canvas in place.
-  const cols = Math.floor((Math.max(containerWidth.value, props.atomWidth) - props.atomWidth) / atomWG.value) + 1
-  return Math.max(cols, 1)
-})
-
-const rowCount = computed(() => Math.ceil(len.value / columnCount.value))
-
-const canvasWidth = computed(() => atomWG.value * (columnCount.value - 1) + props.atomWidth)
-const canvasHeight = computed(() => atomHG.value * (rowCount.value - 1) + props.atomHeight)
-
-/** Status gradient: inactive → fully active (5 levels), derived from M3 tokens. */
-function getStatusColors(): string[] {
-  const surface = colorTokens.value.surfaceContainer
-  const success = colorTokens.value.statusSuccess
-  return [
-    surface,
-    mixHex(surface, success, 0.25),
-    mixHex(surface, success, 0.5),
-    mixHex(surface, success, 0.75),
-    success,
-  ]
+  return false
 }
 
-/** Simple hex color lerp for Canvas 2D (which cannot parse CSS color-mix). */
-function mixHex(a: string, b: string, t: number): string {
-  const pa = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)]
-  const pb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)]
-  const r = Math.round(pa[0] + (pb[0] - pa[0]) * t)
-  const g = Math.round(pa[1] + (pb[1] - pa[1]) * t)
-  const bl = Math.round(pa[2] + (pb[2] - pa[2]) * t)
-  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`
+function onScroll() {
+  if (cellCount.value === 0) return
+  controller.drawOnce(false)
 }
-const strokeColor = computed(() => colorTokens.value.outlineVariant)
 
-// Track previous status for fade-in animation
-const prevStatus = ref<number[]>([])
+function unbindScrollListener() {
+  if (boundViewport) {
+    boundViewport.removeEventListener('scroll', onScroll)
+    boundViewport = null
+  }
+}
 
-function draw() {
-  const cvs = canvas.value
-  if (!cvs || !props.bitfield) return
+function bindScrollListener(el: HTMLElement | undefined) {
+  if (boundViewport === el) return
+  unbindScrollListener()
+  if (el) {
+    el.addEventListener('scroll', onScroll, { passive: true })
+    boundViewport = el
+  }
+}
 
-  const dpr = window.devicePixelRatio || 1
-  const w = canvasWidth.value
-  const h = canvasHeight.value
-
-  cvs.width = w * dpr
-  cvs.height = h * dpr
-  cvs.style.width = w + 'px'
-  cvs.style.height = h + 'px'
-
-  const ctx = cvs.getContext('2d')
-  if (!ctx) return
-  ctx.scale(dpr, dpr)
-  ctx.clearRect(0, 0, w, h)
-
-  const cols = columnCount.value
-  const aw = props.atomWidth
-  const ah = props.atomHeight
-  const awg = atomWG.value
-  const ahg = atomHG.value
-  const r = props.atomRadius
-  const bf = props.bitfield
-  const n = bf.length
-
-  const newStatus: number[] = new Array(n)
-
-  for (let i = 0; i < n; i++) {
-    const col = i % cols
-    const row = Math.floor(i / cols)
-    const x = col * awg
-    const y = row * ahg
-    const status = Math.floor(parseInt(bf[i], 16) / 4)
-    newStatus[i] = status
-
-    const wasInactive = prevStatus.value.length > 0 && (prevStatus.value[i] || 0) === 0
-    const justActivated = wasInactive && status > 0
-
-    const colors = getStatusColors()
-    ctx.fillStyle = colors[status] || colors[0]
-    ctx.globalAlpha = status > 0 ? 1.0 : 0.5
-
-    // Draw rounded rect
-    ctx.beginPath()
-    ctx.moveTo(x + r, y)
-    ctx.lineTo(x + aw - r, y)
-    ctx.arcTo(x + aw, y, x + aw, y + r, r)
-    ctx.lineTo(x + aw, y + ah - r)
-    ctx.arcTo(x + aw, y + ah, x + aw - r, y + ah, r)
-    ctx.lineTo(x + r, y + ah)
-    ctx.arcTo(x, y + ah, x, y + ah - r, r)
-    ctx.lineTo(x, y + r)
-    ctx.arcTo(x, y, x + r, y, r)
-    ctx.closePath()
-    ctx.fill()
-
-    // Subtle stroke
-    ctx.strokeStyle = strokeColor.value
-    ctx.lineWidth = 0.5
-    ctx.globalAlpha = status > 0 ? 0.6 : 0.3
-    ctx.stroke()
-
-    // Glow for newly activated pieces
-    if (justActivated) {
-      ctx.globalAlpha = 0.3
-      ctx.fillStyle = colorTokens.value.statusSuccess
-      ctx.fill()
+async function applyBitfieldUpdate(nextBitfield: string) {
+  const result = controller.syncBitfield(nextBitfield, props.active)
+  if (result.lengthChanged) {
+    cellCount.value = result.cellCount
+    if (result.cellCount === 0) {
+      controller.stopLoop(false)
+      unbindScrollListener()
+      return
     }
+    await nextTick()
+    if (unmounted) return
+    bindScrollListener(viewportRef.value)
+    updateContainerWidth()
+    if (viewportRef.value && viewportRef.value.scrollTop !== 0) {
+      viewportRef.value.scrollTop = 0
+    }
+    if (props.active) {
+      if (controller.isRunning()) {
+        controller.drawOnce(true)
+      } else {
+        controller.startLoop()
+      }
+    } else {
+      controller.drawOnce(true)
+    }
+    return
   }
 
-  ctx.globalAlpha = 1.0
-  prevStatus.value = newStatus
+  if (!props.active && result.changed && cellCount.value > 0) {
+    controller.drawOnce(true)
+  }
+}
+
+function updatePiece(index: number, level: number): boolean {
+  const updated = controller.updatePiece(index, level)
+  if (updated && !props.active && cellCount.value > 0) {
+    controller.drawOnce(true)
+  }
+  return updated
+}
+
+function syncBitfield(bitfield: string) {
+  return applyBitfieldUpdate(bitfield)
 }
 
 watch(
-  () => props.bitfield,
-  () => nextTick(draw),
+  viewportRef,
+  (el) => {
+    if (!unmounted) bindScrollListener(el)
+  },
+  { flush: 'post' },
 )
-watch([canvasWidth, canvasHeight], () => nextTick(draw))
-watch(colorTokens, () => nextTick(draw))
-onMounted(() => nextTick(draw))
+
+watch(
+  () => props.bitfield,
+  (next) => {
+    void applyBitfieldUpdate(next)
+  },
+)
+
+watch(
+  () => props.active,
+  (active) => {
+    if (active && cellCount.value > 0) {
+      controller.startLoop()
+    } else {
+      controller.stopLoop(true)
+    }
+  },
+)
+
+watch(palette, () => {
+  if (cellCount.value > 0) {
+    controller.markDirty()
+    controller.drawOnce(true)
+  }
+})
+
+watch(
+  () => [props.atomWidth, props.atomHeight, props.atomGutter, props.atomRadius, props.maxHeight],
+  async () => {
+    if (cellCount.value === 0) return
+    await nextTick()
+    if (!unmounted) {
+      controller.markDirty()
+      controller.drawOnce(true)
+    }
+  },
+)
+
+onMounted(() => {
+  updateContainerWidth()
+  bindScrollListener(viewportRef.value)
+  if (containerRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (updateContainerWidth() && cellCount.value > 0) {
+        controller.markDirty()
+        controller.drawOnce(true)
+      }
+    })
+    resizeObserver.observe(containerRef.value)
+  }
+  if (cellCount.value > 0) {
+    if (props.active) {
+      controller.startLoop()
+    } else {
+      controller.drawOnce(true)
+    }
+  }
+})
+
+onBeforeUnmount(() => {
+  unmounted = true
+  unbindScrollListener()
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  controller.dispose()
+})
+
+defineExpose({
+  updatePiece,
+  syncBitfield,
+})
 </script>
 
 <template>
-  <div ref="container" class="task-graphic-container">
-    <canvas v-if="bitfield" ref="canvas" class="task-graphic" />
-    <div v-else class="no-bitfield">No piece data</div>
+  <div ref="containerRef" class="task-graphic-container">
+    <div
+      v-if="cellCount > 0"
+      ref="viewportRef"
+      class="task-graphic-viewport"
+      :style="{ height: `${metrics.viewportHeight}px` }"
+    >
+      <div class="task-graphic-spacer" :style="{ height: `${metrics.totalContentHeight}px` }">
+        <canvas ref="canvasRef" class="task-graphic-canvas" />
+      </div>
+    </div>
+    <div v-else class="no-bitfield">{{ t('task.piece-map-empty') }}</div>
   </div>
 </template>
 
@@ -185,10 +242,26 @@ onMounted(() => nextTick(draw))
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  padding: 8px 0;
-  overflow: hidden;
+  padding: 4px 0;
 }
-.task-graphic {
+.task-graphic-viewport {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.task-graphic-spacer {
+  position: relative;
+  width: 100%;
+}
+.task-graphic-canvas {
+  position: sticky;
+  top: 0;
+  left: 0;
   display: block;
   max-width: 100%;
 }

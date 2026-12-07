@@ -64,6 +64,7 @@ const taskRef = computed(() => props.task)
 const {
   taskFullName,
   isSharing,
+  isMetadataFetching,
   statusBadge,
   taskStatus,
   isActive,
@@ -100,6 +101,8 @@ const friendlyErrorMessage = computed(() =>
   displayErrorMessage.value ? t(`task.error-friendly-${friendlyErrorKind(displayErrorMessage.value)}`) : '',
 )
 const remoteOffline = computed(() => Boolean(props.task.remote && !props.task.remote.online))
+const isProgressActive = computed(() => isActive.value && !isSharing.value && !remoteOffline.value)
+const isProgressIndeterminate = computed(() => indeterminate.value || isMetadataFetching.value)
 const displayStatus = computed(() => {
   if (remoteOffline.value) return t('task.remote-offline')
   if (fileMissing.value)
@@ -241,11 +244,11 @@ const contentDraggable = computed(
           </MTooltip>
           <div class="task-progress">
             <LinearProgress
-              v-if="!indeterminate"
               :percentage="percent"
               :color="progressColor"
               :height="7"
-              :active="isActive"
+              :active="isProgressActive"
+              :indeterminate="isProgressIndeterminate"
             />
             <div class="task-progress-info">
               <span class="progress-left" :class="{ 'info-hidden': !hasSizeInfo }">

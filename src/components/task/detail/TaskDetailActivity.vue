@@ -1,10 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { NIcon } from 'naive-ui'
+import { ChevronDownOutline } from '@vicons/ionicons5'
 import LinearProgress from '@/components/common/LinearProgress.vue'
 import AnimatedNumber from '@/components/common/AnimatedNumber.vue'
 import { TASK_STATUS } from '@shared/constants'
-import { bytesToSize, calcProgress, getTaskCompletedLength, timeFormat, timeRemaining } from '@shared/utils'
+import {
+  bytesToSize,
+  calcProgress,
+  checkTaskIsSharing,
+  getTaskCompletedLength,
+  timeFormat,
+  timeRemaining,
+} from '@shared/utils'
 import type { Aria2Task } from '@shared/types'
 import type { TaskTransferSummary } from '@/composables/useTaskDetailSummary'
 import TaskGraphic from '../TaskGraphic.vue'
@@ -15,13 +24,32 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const isPieceMapExpanded = ref(false)
+
+watch(
+  () => props.task?.gid,
+  () => {
+    isPieceMapExpanded.value = false
+  },
+)
+
 const formatSpeed = (value: number) => bytesToSize(Math.max(0, Math.round(value)))
 const formatPercent = (value: number) => `${Math.round(value)}%`
-const isActive = computed(() => props.task?.status === TASK_STATUS.ACTIVE)
+const isPieceTransferring = computed(() => {
+  const task = props.task
+  if (!task) return false
+  if (task.remote && !task.remote.online) return false
+  if (checkTaskIsSharing(task) || Boolean(task.remote?.seeder)) return false
+  return task.status === TASK_STATUS.ACTIVE
+})
+const pieceCount = computed(() => {
+  const count = Number(props.task?.numPieces)
+  return Number.isFinite(count) && count > 0 ? Math.floor(count) : (props.task?.bitfield?.length ?? 0) * 4
+})
 const completedLengthValue = computed(() => (props.task ? getTaskCompletedLength(props.task) : 0))
 const percent = computed(() => (props.task ? calcProgress(props.task.totalLength, completedLengthValue.value) : 0))
 const remaining = computed(() => {
-  if (!isActive.value || !props.task) return 0
+  if (!isPieceTransferring.value || !props.task) return 0
   return timeRemaining(Number(props.task.totalLength), completedLengthValue.value, Number(props.task.downloadSpeed))
 })
 const remainingText = computed(() => {
@@ -36,17 +64,59 @@ const remainingText = computed(() => {
     },
   })
 })
+
+function onBeforeEnter(el: Element) {
+  if (!(el instanceof HTMLElement)) return
+  el.style.height = '0px'
+  el.style.opacity = '0'
+  el.style.transform = 'translateY(-4px)'
+}
+
+function onEnter(el: Element) {
+  if (!(el instanceof HTMLElement)) return
+  // Force reflow so height/opacity transition smoothly from 0 to scrollHeight.
+  void el.offsetHeight
+  el.style.height = `${el.scrollHeight}px`
+  el.style.opacity = '1'
+  el.style.transform = 'translateY(0)'
+}
+
+function onAfterEnter(el: Element) {
+  if (!(el instanceof HTMLElement)) return
+  el.style.height = ''
+  el.style.opacity = ''
+  el.style.transform = ''
+}
+
+function onBeforeLeave(el: Element) {
+  if (!(el instanceof HTMLElement)) return
+  el.style.height = `${el.scrollHeight}px`
+  el.style.opacity = '1'
+  el.style.transform = 'translateY(0)'
+}
+
+function onLeave(el: Element) {
+  if (!(el instanceof HTMLElement)) return
+  void el.offsetHeight
+  el.style.height = '0px'
+  el.style.opacity = '0'
+  el.style.transform = 'translateY(-4px)'
+}
+
+function onAfterLeave(el: Element) {
+  if (!(el instanceof HTMLElement)) return
+  el.style.height = ''
+  el.style.opacity = ''
+  el.style.transform = ''
+}
 </script>
 
 <template>
   <div v-if="task" class="activity-cards">
-    <div v-if="task.bitfield" class="activity-card activity-card--graphic">
-      <TaskGraphic :bitfield="task.bitfield" />
-    </div>
     <div class="activity-card">
       <span>{{ t('task.task-progress-info') || 'Progress' }}</span>
       <div class="progress-row">
-        <LinearProgress :percentage="percent" :height="10" :active="isActive" />
+        <LinearProgress :percentage="percent" :height="10" :active="isPieceTransferring" />
         <span class="progress-pct"><AnimatedNumber :value="percent" :formatter="formatPercent" /></span>
       </div>
     </div>
@@ -81,6 +151,38 @@ const remainingText = computed(() => {
     <div class="activity-card">
       <span>{{ t('task.task-connections') || 'Connections' }}</span>
       <strong>{{ task.connections }}</strong>
+    </div>
+    <div v-if="task.bitfield" class="activity-card activity-card--graphic">
+      <button
+        type="button"
+        class="piece-map-toggle"
+        :aria-expanded="isPieceMapExpanded"
+        @click="isPieceMapExpanded = !isPieceMapExpanded"
+      >
+        <span class="piece-map-heading">
+          <span class="piece-map-title">{{ t('task.piece-map') }}</span>
+          <span class="piece-map-count">{{ t('task.piece-map-count', { count: pieceCount.toLocaleString() }) }}</span>
+        </span>
+        <span class="piece-map-action">
+          <span>{{ isPieceMapExpanded ? t('task.piece-map-hide') : t('task.piece-map-show') }}</span>
+          <NIcon :size="16" class="piece-map-chevron" :class="{ 'is-expanded': isPieceMapExpanded }">
+            <ChevronDownOutline />
+          </NIcon>
+        </span>
+      </button>
+      <Transition
+        name="piece-map-collapse"
+        @before-enter="onBeforeEnter"
+        @enter="onEnter"
+        @after-enter="onAfterEnter"
+        @before-leave="onBeforeLeave"
+        @leave="onLeave"
+        @after-leave="onAfterLeave"
+      >
+        <div v-if="isPieceMapExpanded" class="piece-map-body">
+          <TaskGraphic :bitfield="task.bitfield" :active="isPieceTransferring && isPieceMapExpanded" />
+        </div>
+      </Transition>
     </div>
   </div>
 </template>
@@ -117,6 +219,79 @@ const remainingText = computed(() => {
 }
 .activity-card--graphic {
   display: block;
+  padding: 0;
+  overflow: hidden;
+}
+.piece-map-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--m3-on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+.piece-map-toggle:hover {
+  background: var(--m3-surface-container);
+}
+.piece-map-toggle:focus-visible {
+  outline: 2px solid var(--m3-primary);
+  outline-offset: -2px;
+}
+.piece-map-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.piece-map-title {
+  color: var(--m3-on-surface);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+.piece-map-count {
+  color: var(--m3-on-surface-variant);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.piece-map-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--m3-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+.piece-map-chevron {
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+.piece-map-chevron.is-expanded {
+  transform: rotate(180deg);
+}
+.piece-map-body {
+  overflow: hidden;
+  padding: 0 12px 10px;
+}
+.piece-map-collapse-enter-active {
+  transition:
+    height 240ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 200ms cubic-bezier(0.2, 0, 0, 1),
+    transform 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+.piece-map-collapse-leave-active {
+  transition:
+    height 180ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 150ms cubic-bezier(0.2, 0, 0, 1),
+    transform 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 .progress-row {
   display: flex;
@@ -139,5 +314,13 @@ const remainingText = computed(() => {
   margin-left: 12px;
   color: var(--m3-on-surface-variant);
   font-size: var(--font-size-xs);
+}
+@media (prefers-reduced-motion: reduce) {
+  .piece-map-toggle,
+  .piece-map-chevron,
+  .piece-map-collapse-enter-active,
+  .piece-map-collapse-leave-active {
+    transition: none;
+  }
 }
 </style>

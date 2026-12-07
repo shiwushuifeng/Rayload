@@ -3,6 +3,43 @@
 All notable changes to the independent Rayload Android port are documented in
 this file.
 
+## v1.0.5-beta.3 - 2026-12-07
+
+预发布。任务详情页「传输信息」分片网格的渲染路径整体重写，解决万级分片下载时的
+界面卡顿。
+
+### Added
+
+- Piece maps are collapsed by default behind a 44 px toggle row that still shows
+  the piece count, so opening a large task no longer mounts a grid at all.
+- Animated expand/collapse, progress reveal and completion animations respect
+  `prefers-reduced-motion`.
+- Five new locale keys (`task.piece-map`, `piece-map-show`, `piece-map-hide`,
+  `piece-map-empty`, `piece-map-count`) in all supported languages, written by
+  `scripts/update-v105-piece-map-locales.mjs`.
+
+### Changed
+
+- The piece grid is a virtual-scrolled canvas: a fixed-height viewport, a spacer
+  that carries the full scroll height, and a sticky viewport-sized canvas that
+  only paints the visible rows, scaled by the device pixel ratio.
+- Piece state lives in a `Uint8Array` with a dirty flag instead of a reactive
+  array, and the canvas repaints on a 100 ms `requestAnimationFrame` tick while
+  the panel is open and the task is transferring only.
+- Piece levels now come from 4-bit popcount, so the fully downloaded colour is
+  reachable; the unused fifth level mapping is gone.
+- Every task card progress bar animates reveal, indeterminate fetching and a
+  completion gleam through the shared `LinearProgress` component.
+
+### Fixed
+
+- Scrolling a task with tens of thousands of pieces no longer lays out thousands
+  of DOM nodes per progress update.
+- The old grid sized its canvas to the entire piece map, which exceeds the
+  Android WebView canvas limit and left large maps blank.
+- The render loop stops when the panel is collapsed, the task pauses, or the
+  transfer finishes (after one final frame), so an idle detail page burns no CPU.
+
 ## v1.0.4.1 - 2026-11-18
 
 正式版。版本号从 1.0.4 改为 1.0.4.1：早期的 `v1.0.4` 已被 GitHub 更名为
@@ -39,6 +76,7 @@ this file.
 
 - Plain HTTP/HTTPS tasks no longer render empty "Peers" and "Trackers" cards in
   the task detail page.
+
 ## v1.0.4-beta4 to beta6 (test builds)
 
 ### Added

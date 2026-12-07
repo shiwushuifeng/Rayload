@@ -1225,7 +1225,12 @@
     "install-apk-started": "The package installer is opening",
     "install-apk-failed": "Could not start the package installer",
     "preview-media": "Preview",
-    "remote-removed-offline": "Device offline: removed from this list, the remote task stays"
+    "remote-removed-offline": "Device offline: removed from this list, the remote task stays",
+    "piece-map": "Piece map",
+    "piece-map-show": "Expand",
+    "piece-map-hide": "Collapse",
+    "piece-map-empty": "No piece data",
+    "piece-map-count": "{count} pieces"
   },
   "media": {
     "probing": "Média vizsgálata",
