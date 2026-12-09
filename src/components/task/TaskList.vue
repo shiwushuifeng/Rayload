@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** @fileoverview Scrollable task list container with SortableJS drag ordering and Vue list transitions. */
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import Sortable from 'sortablejs'
+import type Sortable from 'sortablejs'
 import { useTaskStore } from '@/stores/task'
 import { usePreferenceStore } from '@/stores/preference'
 import { useReducedMotion } from '@/composables/useReducedMotion'
@@ -65,29 +65,139 @@ const containerTransitioning = ref(false)
 let lastFloatingRect: DOMRect | null = null
 let floatingRectFrame = 0
 let sortable: Sortable | null = null
+let sortableLoader: Promise<typeof Sortable> | null = null
+let sortableMountToken = 0
+let isUnmounted = false
 const taskCardComponent = computed(() =>
   preferenceStore.config.taskCardMode === 'compact' ? TaskCompactItem : TaskItem,
 )
+const isCompactCard = computed(() => preferenceStore.config.taskCardMode === 'compact')
 const pageTransitionKey = computed(() => taskStore.currentList)
+const currentSortField = computed(() => preferenceStore.config.taskSort?.[taskStore.currentList]?.field ?? 'added-at')
 const pageSize = computed(() => taskStore.taskPagination.pageSize)
 /** How many cards are mounted; grows as the sentinel scrolls into view. */
 const renderLimit = ref(pageSize.value)
+
+const VIRTUAL_THRESHOLD = 80
+const VIRTUAL_OVERSCAN = 8
+const scrollTop = ref(0)
+const viewportHeight = ref(800)
+const estimatedRowHeight = computed(() => (isCompactCard.value ? 76 : 132))
+const isVirtualized = computed(
+  () => !sorting.value && currentSortField.value !== 'manual' && taskList.value.length > VIRTUAL_THRESHOLD,
+)
+const virtualRange = computed(() => {
+  const total = taskList.value.length
+  if (!isVirtualized.value || total === 0) {
+    return { start: 0, end: Math.min(total, renderLimit.value), topPadding: 0, bottomPadding: 0 }
+  }
+  const rowHeight = estimatedRowHeight.value
+  const visibleCount = Math.max(1, Math.ceil((viewportHeight.value || 800) / rowHeight))
+  const start = Math.max(0, Math.floor(scrollTop.value / rowHeight) - VIRTUAL_OVERSCAN)
+  const end = Math.min(total, start + visibleCount + VIRTUAL_OVERSCAN * 2)
+  return {
+    start,
+    end,
+    topPadding: start * rowHeight,
+    bottomPadding: Math.max(0, (total - end) * rowHeight),
+  }
+})
+const virtualListStyle = computed(() =>
+  isVirtualized.value
+    ? {
+        paddingTop: `${virtualRange.value.topPadding}px`,
+        paddingBottom: `${virtualRange.value.bottomPadding}px`,
+      }
+    : undefined,
+)
+
 /**
  * Remote cards are never paginated: local list changes must not push them out
  * of the rendered window or make them reappear after a deletion.
  */
-const localTaskList = computed(() => taskList.value.slice(0, renderLimit.value))
+const localTaskList = computed(() => {
+  if (isVirtualized.value) {
+    return taskList.value.slice(virtualRange.value.start, virtualRange.value.end)
+  }
+  return taskList.value.slice(0, renderLimit.value)
+})
 const visibleTaskList = computed<Aria2Task[]>({
-  get: () => [...localTaskList.value, ...props.remoteTasks],
+  get: () => {
+    const showRemote = !isVirtualized.value || virtualRange.value.end >= taskList.value.length
+    return showRemote ? [...localTaskList.value, ...props.remoteTasks] : localTaskList.value
+  },
   set(nextPageList) {
     const local = nextPageList.filter((task) => !task.remote)
     const moved = new Set(local.map((task) => task.gid))
     dragOrder.value = [...local, ...taskList.value.filter((task) => !moved.has(task.gid))].map((task) => task.gid)
   },
 })
-const hasMoreTasks = computed(() => renderLimit.value < taskList.value.length)
+const hasMoreTasks = computed(() => !isVirtualized.value && renderLimit.value < taskList.value.length)
 const sentinelRef = ref<HTMLElement | null>(null)
 let loadObserver: IntersectionObserver | null = null
+let scrollContainer: HTMLElement | null = null
+let scrollResizeObserver: ResizeObserver | null = null
+let scrollFrame = 0
+
+function resolveScrollContainer(): HTMLElement | null {
+  const listEl = resolveListElement()
+  if (!listEl) return null
+  let current = listEl.parentElement
+  while (current && current !== document.body) {
+    const overflowY = window.getComputedStyle(current).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll' || current.classList.contains('content')) {
+      return current
+    }
+    current = current.parentElement
+  }
+  return listEl.parentElement
+}
+
+function syncScrollMetrics() {
+  scrollFrame = 0
+  if (!scrollContainer) return
+  const containerRect = scrollContainer.getBoundingClientRect()
+  const listEl = resolveListElement()
+  const listRect = listEl?.getBoundingClientRect()
+  const listOffsetTop = listRect ? listRect.top - containerRect.top + scrollContainer.scrollTop : 0
+  const nextTop = Math.max(0, scrollContainer.scrollTop - listOffsetTop)
+  if (Math.abs(nextTop - scrollTop.value) >= 8 || nextTop === 0) {
+    scrollTop.value = nextTop
+  }
+  const nextHeight = scrollContainer.clientHeight
+  if (nextHeight > 0 && nextHeight !== viewportHeight.value) {
+    viewportHeight.value = nextHeight
+  }
+}
+
+function onContainerScroll() {
+  if (scrollFrame !== 0) return
+  scrollFrame = requestAnimationFrame(syncScrollMetrics)
+}
+
+function detachScrollTracking() {
+  scrollContainer?.removeEventListener('scroll', onContainerScroll)
+  scrollResizeObserver?.disconnect()
+  scrollResizeObserver = null
+  scrollContainer = null
+  if (scrollFrame !== 0) {
+    cancelAnimationFrame(scrollFrame)
+    scrollFrame = 0
+  }
+}
+
+function attachScrollTracking() {
+  detachScrollTracking()
+  const container = resolveScrollContainer()
+  if (!container) return
+  scrollContainer = container
+  container.addEventListener('scroll', onContainerScroll, { passive: true })
+  if (typeof ResizeObserver !== 'undefined') {
+    scrollResizeObserver = new ResizeObserver(syncScrollMetrics)
+    scrollResizeObserver.observe(container)
+  }
+  syncScrollMetrics()
+}
 
 function loadMoreTasks() {
   if (!hasMoreTasks.value) return
@@ -114,6 +224,8 @@ function observeSentinel() {
 }
 
 onBeforeUnmount(() => {
+  isUnmounted = true
+  detachScrollTracking()
   disconnectLoadObserver()
   stopFloatingRectTracking()
   destroySortable()
@@ -122,8 +234,9 @@ onBeforeUnmount(() => {
 
 onMounted(() => {
   void nextTick(() => {
-    mountSortable()
+    void mountSortable()
     observeSentinel()
+    attachScrollTracking()
   })
 })
 
@@ -191,9 +304,13 @@ function animateDropSettle(event: SortableEvent | undefined): Promise<void> {
 watch(pageTransitionKey, () => {
   dragOrder.value = null
   sorting.value = false
+  scrollTop.value = 0
   stopFloatingRectTracking()
   renderLimit.value = pageSize.value
-  void nextTick(observeSentinel)
+  void nextTick(() => {
+    observeSentinel()
+    attachScrollTracking()
+  })
 })
 
 watch(pageSize, (size, previous) => {
@@ -288,6 +405,7 @@ watch(
 )
 
 function destroySortable() {
+  sortableMountToken++
   sortable?.destroy()
   sortable = null
 }
@@ -299,11 +417,25 @@ function resolveListElement() {
   return element instanceof HTMLElement ? element : null
 }
 
-function mountSortable() {
+async function loadSortable(): Promise<typeof Sortable> {
+  if (!sortableLoader) {
+    sortableLoader = import('sortablejs').then((mod) => mod.default)
+  }
+  return sortableLoader
+}
+
+async function mountSortable() {
   destroySortable()
+  const token = ++sortableMountToken
   const element = resolveListElement()
   if (!element) return
-  sortable = Sortable.create(element, sortableOptions)
+  try {
+    const SortableCtor = await loadSortable()
+    if (isUnmounted || token !== sortableMountToken || resolveListElement() !== element) return
+    sortable = SortableCtor.create(element, sortableOptions)
+  } catch (error) {
+    logger.warn('TaskList.loadSortable', error)
+  }
 }
 
 function handlePageSwapBeforeLeave() {
@@ -313,14 +445,17 @@ function handlePageSwapBeforeLeave() {
 
 function handlePageSwapAfterEnter() {
   containerTransitioning.value = false
-  void nextTick(mountSortable)
+  void nextTick(() => {
+    void mountSortable()
+    attachScrollTracking()
+  })
 }
 
 // Long press starts selection. While selecting, a tap toggles the card.
 // Ctrl/Cmd-click picks one task and Shift-click a range on desktop.
 function handleLongPress(task: Aria2Task) {
   if (task.remote) return
-  if (!taskStore.checkedGids.includes(task.gid)) taskStore.setChecked(task.gid, true)
+  if (!taskStore.checkedGidSet.has(task.gid)) taskStore.setChecked(task.gid, true)
 }
 
 function handleSwipePrimary(task: Aria2Task) {
@@ -376,7 +511,7 @@ function handleCardBeforeLeave(element: Element) {
 </script>
 
 <template>
-  <div class="task-list">
+  <div class="task-list" :class="{ 'task-list--compact': isCompactCard }">
     <Transition
       name="task-page-swap"
       mode="out-in"
@@ -390,9 +525,10 @@ function handleCardBeforeLeave(element: Element) {
         :key="pageTransitionKey"
         ref="listRef"
         tag="div"
-        :css="!sorting && !containerTransitioning"
+        :css="!sorting && !containerTransitioning && !isVirtualized"
         name="task-list-card"
         class="task-list-inner"
+        :style="virtualListStyle"
         @before-leave="handleCardBeforeLeave"
       >
         <div
@@ -400,14 +536,14 @@ function handleCardBeforeLeave(element: Element) {
           :key="item.gid"
           class="task-list-item"
           :class="{
-            'task-list-item--checked': taskStore.checkedGids.includes(item.gid),
+            'task-list-item--checked': taskStore.checkedGidSet.has(item.gid),
             'task-list-item--remote': item.remote,
           }"
         >
           <TaskSwipeRow
             :task="item"
             :selection-mode="taskStore.selectionMode"
-            :disabled="taskStore.resubmittingGids.includes(item.gid)"
+            :disabled="taskStore.resubmittingGidSet.has(item.gid)"
             @activate="handleItemClick($event, item)"
             @long-press="handleLongPress"
             @swipe-primary="handleSwipePrimary(item)"
@@ -417,7 +553,7 @@ function handleCardBeforeLeave(element: Element) {
             <component
               :is="taskCardComponent"
               :task="item"
-              :action-pending="taskStore.resubmittingGids.includes(item.gid)"
+              :action-pending="taskStore.resubmittingGidSet.has(item.gid)"
               @pause="emit('pause', item)"
               @resume="emit('resume', item)"
               @retry="emit('retry', item)"
@@ -502,6 +638,19 @@ function handleCardBeforeLeave(element: Element) {
 .task-list-item {
   position: relative;
   margin-bottom: 16px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 116px;
+}
+.task-list--compact .task-list-item {
+  contain-intrinsic-size: auto 64px;
+}
+.task-list-card-enter-active,
+.task-list-card-leave-active,
+.task-list-item--dragging,
+.task-list-item--floating,
+.task-list-item--settling,
+.task-list-item--collapsing {
+  content-visibility: visible;
 }
 .task-list-card-move,
 .task-list-card-enter-active {

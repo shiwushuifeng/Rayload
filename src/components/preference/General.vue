@@ -693,6 +693,12 @@ onMounted(async () => {
                   @update:value="(value: boolean) => updateFloatOrbOption('showCounts', value)"
                 />
               </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-connection-quality')">
+                <NSwitch
+                  :value="floatOrbOptions.showConnectionQuality"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showConnectionQuality', value)"
+                />
+              </NFormItem>
               <NFormItem :label="t('preferences.float-orb-show-current')">
                 <NSwitch
                   :value="floatOrbOptions.showCurrent"
@@ -727,6 +733,12 @@ onMounted(async () => {
                 <NSwitch
                   :value="floatOrbOptions.showSpeedLimit"
                   @update:value="(value: boolean) => updateFloatOrbOption('showSpeedLimit', value)"
+                />
+              </NFormItem>
+              <NFormItem :label="t('preferences.float-orb-show-engine-actions')">
+                <NSwitch
+                  :value="floatOrbOptions.showEngineActions"
+                  @update:value="(value: boolean) => updateFloatOrbOption('showEngineActions', value)"
                 />
               </NFormItem>
             </NCollapseItem>

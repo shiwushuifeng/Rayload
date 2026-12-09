@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** @fileoverview Main application layout with application shell and IPC event handling. */
-import { computed, ref, nextTick, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, nextTick, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { onMounted, onUnmounted } from 'vue'
@@ -17,7 +17,14 @@ import { verifyCompletedDownload } from '@/composables/useChecksumAutoVerify'
 import { shouldDeleteTorrent, trashTorrentFile } from '@/composables/useDownloadCleanup'
 import { getTaskName, resolveOpenTarget, checkTaskIsSharing, getTaskSharingKind } from '@shared/utils'
 import type { TaskSharingKind } from '@shared/utils/task'
-import type { Aria2Task, BatchItem, ExternalDownloadInput, FloatWindowMode, TaskSnapshot } from '@shared/types'
+import type {
+  Aria2Task,
+  BatchItem,
+  ExternalDownloadInput,
+  FloatWindowMode,
+  TaskSnapshot,
+  TauriUpdate,
+} from '@shared/types'
 import { ARIA2_ERROR_CODES } from '@shared/aria2ErrorCodes'
 import { FLOAT_WINDOW_MODE_LABELS } from '@shared/constants'
 import { useHistoryStore } from '@/stores/history'
@@ -42,19 +49,23 @@ import {
 import TaskActions from '@/components/task/TaskActions.vue'
 import { useTaskDestinations } from '@/components/layout/navigation'
 import Speedometer from '@/components/layout/Speedometer.vue'
-import KeepAwakeOverlay from '@/components/layout/KeepAwakeOverlay.vue'
-import WindowControls from '@/components/layout/WindowControls.vue'
-import EngineRecoveryDialog from '@/components/layout/EngineRecoveryDialog.vue'
-import AboutPanel from '@/components/about/AboutPanel.vue'
-import ExtensionPanel from '@/components/extension/ExtensionPanel.vue'
-import TrashPanel from '@/components/trash/TrashPanel.vue'
-import TorrentDropOverlay from '@/components/task/TorrentDropOverlay.vue'
-import UpdateDialog from '@/components/preference/UpdateDialog.vue'
-import TaskSelectionHost from '@/components/task/TaskSelectionHost.vue'
-import AddTask from '@/components/task/AddTask.vue'
-import AndroidPermissionWelcome from '@/components/onboarding/AndroidPermissionWelcome.vue'
-import WhatsNewDialog from '@/components/whatsNew/WhatsNewDialog.vue'
 import PairRequestDialog from '@/components/lan/PairRequestDialog.vue'
+import TaskSelectionHost from '@/components/task/TaskSelectionHost.vue'
+import type UpdateDialogComponent from '@/components/preference/UpdateDialog.vue'
+
+const KeepAwakeOverlay = defineAsyncComponent(() => import('@/components/layout/KeepAwakeOverlay.vue'))
+const WindowControls = defineAsyncComponent(() => import('@/components/layout/WindowControls.vue'))
+const EngineRecoveryDialog = defineAsyncComponent(() => import('@/components/layout/EngineRecoveryDialog.vue'))
+const AboutPanel = defineAsyncComponent(() => import('@/components/about/AboutPanel.vue'))
+const ExtensionPanel = defineAsyncComponent(() => import('@/components/extension/ExtensionPanel.vue'))
+const TrashPanel = defineAsyncComponent(() => import('@/components/trash/TrashPanel.vue'))
+const TorrentDropOverlay = defineAsyncComponent(() => import('@/components/task/TorrentDropOverlay.vue'))
+const UpdateDialog = defineAsyncComponent(() => import('@/components/preference/UpdateDialog.vue'))
+const AddTask = defineAsyncComponent(() => import('@/components/task/AddTask.vue'))
+const AndroidPermissionWelcome = defineAsyncComponent(
+  () => import('@/components/onboarding/AndroidPermissionWelcome.vue'),
+)
+const WhatsNewDialog = defineAsyncComponent(() => import('@/components/whatsNew/WhatsNewDialog.vue'))
 import { getVersion } from '@tauri-apps/api/app'
 import { markWhatsNewSeen, readWhatsNewSeen } from '@shared/whatsNew'
 import { useTaskStore } from '@/stores/task'
@@ -228,6 +239,55 @@ const pageTitle = computed(() => {
 const showAbout = ref(false)
 const showTrash = ref(false)
 const { extensionPanelVisible: showExtensions, closeExtensionPanel } = useExtensionPanel()
+const aboutMounted = ref(false)
+const extensionsMounted = ref(false)
+const trashMounted = ref(false)
+const whatsNewMounted = ref(false)
+const addTaskMounted = ref(false)
+const keepAwakeMounted = ref(false)
+const engineRecoveryMounted = ref(false)
+const shouldMountOnboarding = computed(() => {
+  if (!isAndroid.value) return false
+  try {
+    return window.localStorage.getItem('rayload-onboarding-v3') !== 'complete'
+  } catch {
+    return false
+  }
+})
+watch(showAbout, (open) => {
+  if (open) aboutMounted.value = true
+})
+watch(
+  showExtensions,
+  (open) => {
+    if (open) extensionsMounted.value = true
+  },
+  { immediate: true },
+)
+watch(showTrash, (open) => {
+  if (open) trashMounted.value = true
+})
+watch(
+  () => appStore.addTaskVisible,
+  (open) => {
+    if (open) addTaskMounted.value = true
+  },
+  { immediate: true },
+)
+watch(
+  () => appStore.keepAwakeVisible,
+  (open) => {
+    if (open) keepAwakeMounted.value = true
+  },
+  { immediate: true },
+)
+watch(
+  () => engineStore.showStatusDialog || engineStore.snapshot.phase === 'failed',
+  (active) => {
+    if (active) engineRecoveryMounted.value = true
+  },
+  { immediate: true },
+)
 function openAbout() {
   showAbout.value = true
 }
@@ -309,7 +369,10 @@ const shutdownCountdown = ref(60)
 let shutdownTimer: ReturnType<typeof setInterval> | null = null
 let unlistenPowerCountdown: (() => void) | null = null
 
-const updateDialogRef = ref<InstanceType<typeof UpdateDialog> | null>(null)
+const updateDialogRef = ref<InstanceType<typeof UpdateDialogComponent> | null>(null)
+const updateDialogMounted = ref(false)
+const queuedUpdate = ref<TauriUpdate | null>(null)
+const queuedUpdateOpen = ref(false)
 
 let unlistenDragDrop: (() => void) | null = null
 let unlistenMenuEvent: (() => void) | null = null
@@ -420,11 +483,29 @@ async function onMaximizeToggled() {
   }, 300)
 }
 
+watch(updateDialogRef, (dialog) => {
+  if (!dialog) return
+  if (queuedUpdate.value) {
+    const update = queuedUpdate.value
+    queuedUpdate.value = null
+    dialog.present(update)
+  }
+  if (queuedUpdateOpen.value) {
+    queuedUpdateOpen.value = false
+    dialog.open()
+  }
+})
+
 watch(
   () => appStore.pendingUpdate,
   (update) => {
     if (update) {
-      nextTick(() => updateDialogRef.value?.present(update))
+      updateDialogMounted.value = true
+      if (updateDialogRef.value) {
+        nextTick(() => updateDialogRef.value?.present(update))
+      } else {
+        queuedUpdate.value = update
+      }
       appStore.pendingUpdate = null
     }
   },
@@ -434,7 +515,12 @@ watch(
   () => appStore.updateCheckRequestId,
   (requestId) => {
     if (requestId > 0) {
-      nextTick(() => updateDialogRef.value?.open())
+      updateDialogMounted.value = true
+      if (updateDialogRef.value) {
+        nextTick(() => updateDialogRef.value?.open())
+      } else {
+        queuedUpdateOpen.value = true
+      }
     }
   },
 )
@@ -920,6 +1006,9 @@ onMounted(async () => {
 
 const whatsNewVisible = ref(false)
 const whatsNewVersion = ref('')
+watch(whatsNewVisible, (open) => {
+  if (open) whatsNewMounted.value = true
+})
 
 onMounted(async () => {
   try {
@@ -1031,7 +1120,7 @@ onUnmounted(() => {
       </router-view>
     </main>
     <WindowControls
-      v-if="!systemTitleBar"
+      v-if="!systemTitleBar && !isAndroid && !isMac"
       class="window-controls"
       :is-maximized="isMaximized"
       :platform="currentPlatform"
@@ -1046,15 +1135,21 @@ onUnmounted(() => {
         route.name !== 'statistics'
       "
     />
-    <KeepAwakeOverlay />
-    <AboutPanel :show="showAbout" @close="showAbout = false" />
-    <AndroidPermissionWelcome />
+    <KeepAwakeOverlay v-if="keepAwakeMounted || appStore.keepAwakeVisible" />
+    <AboutPanel v-if="aboutMounted || showAbout" :show="showAbout" @close="showAbout = false" />
+    <AndroidPermissionWelcome v-if="shouldMountOnboarding" />
     <PairRequestDialog />
-    <WhatsNewDialog v-model:show="whatsNewVisible" :version="whatsNewVersion" />
-    <ExtensionPanel :show="showExtensions" @close="closeExtensionPanel" />
-    <TrashPanel :show="showTrash" @close="showTrash = false" />
-    <UpdateDialog ref="updateDialogRef" />
-    <EngineRecoveryDialog />
+    <WhatsNewDialog
+      v-if="whatsNewMounted || whatsNewVisible"
+      v-model:show="whatsNewVisible"
+      :version="whatsNewVersion"
+    />
+    <ExtensionPanel v-if="extensionsMounted || showExtensions" :show="showExtensions" @close="closeExtensionPanel" />
+    <TrashPanel v-if="trashMounted || showTrash" :show="showTrash" @close="showTrash = false" />
+    <UpdateDialog v-if="updateDialogMounted" ref="updateDialogRef" />
+    <EngineRecoveryDialog
+      v-if="engineRecoveryMounted || engineStore.showStatusDialog || engineStore.snapshot.phase === 'failed'"
+    />
     <NModal
       v-if="isAndroid"
       :show="appStore.addTaskVisible"
@@ -1067,7 +1162,12 @@ onUnmounted(() => {
       transform-origin="center"
     >
       <div class="mobile-add-task" @click.stop>
-        <AddTask :show="appStore.addTaskVisible" @close="closeMobileAddTask" @submitted="handleMobileAddSubmitted" />
+        <AddTask
+          v-if="addTaskMounted || appStore.addTaskVisible"
+          :show="appStore.addTaskVisible"
+          @close="closeMobileAddTask"
+          @submitted="handleMobileAddSubmitted"
+        />
       </div>
     </NModal>
     <TaskSelectionHost
@@ -1140,7 +1240,7 @@ onUnmounted(() => {
         style="margin-top: 12px"
       />
     </NModal>
-    <TorrentDropOverlay />
+    <TorrentDropOverlay v-if="!isAndroid" />
   </div>
 </template>
 

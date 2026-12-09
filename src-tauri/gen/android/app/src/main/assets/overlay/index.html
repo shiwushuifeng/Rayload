@@ -48,19 +48,28 @@
           </div>
         </div>
 
-        <div class="panel-section" id="countsBlock">
+        <div class="panel-section" id="countsAndQualityBlock">
           <div class="status-grid">
-            <div class="status-cell">
+            <div class="status-cell" id="activeCell">
               <span class="status-label" id="activeLabel">Active</span>
               <strong class="status-value" id="activeValue">0</strong>
             </div>
-            <div class="status-cell">
+            <div class="status-cell" id="waitingCell">
               <span class="status-label" id="waitingLabel">Waiting</span>
               <strong class="status-value" id="waitingValue">0</strong>
             </div>
-            <div class="status-cell status-cell--wide">
+            <div class="status-cell status-cell--wide" id="progressCell">
               <span class="status-label" id="progressLabel">Overall progress</span>
               <span class="quality-value" id="progressValue">0%</span>
+            </div>
+            <div class="status-cell status-cell--wide" id="qualityCell">
+              <span class="status-label" id="qualityLabel">Connection</span>
+              <span class="quality-value quality-muted" id="qualityValueWrap">
+                <span class="quality-bars" id="qualityBars" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i>
+                </span>
+                <span id="qualityLabelText">Idle</span>
+              </span>
             </div>
           </div>
         </div>
@@ -92,6 +101,17 @@
           </div>
         </div>
 
+        <div class="panel-section" id="lanDevicesBlock">
+          <div class="lan-peers">
+            <div class="lan-peers__head">
+              <span class="status-label" id="lanDevicesLabel">LAN devices</span>
+              <span id="lanPeersCount">0</span>
+            </div>
+            <div class="lan-peers__list" id="lanPeersList" hidden></div>
+            <span class="lan-peers__empty" id="lanPeersEmpty">No online devices</span>
+          </div>
+        </div>
+
         <div class="panel-section" id="quickActionsBlock">
           <div class="quick-actions">
             <button class="button button-secondary quick-action" id="pauseAll">Pause all</button>
@@ -99,8 +119,67 @@
           </div>
         </div>
 
+        <div class="panel-section" id="speedLimitBlock">
+          <div class="limit-card">
+            <div class="limit-card-head" id="limitCardHead" role="button" tabindex="0" aria-expanded="false">
+              <span class="limit-card-heading">
+                <svg class="limit-chevron" id="limitChevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+                <span class="limit-card-title" id="speedLimitTitle">Speed limit</span>
+                <span class="limit-summary" id="limitSummary">↓ ∞ ↑ ∞</span>
+              </span>
+              <button type="button" class="toggle-pill" id="limitToggleBtn" aria-pressed="false">
+                <i class="toggle-knob"></i>
+              </button>
+            </div>
+            <div class="limit-card-body" id="limitCardBody" hidden>
+              <div class="limit-preset-group">
+                <span class="limit-preset-label" id="dlPresetLabel">Download</span>
+                <div class="limit-chips" id="dlPresetChips">
+                  <button type="button" class="limit-chip" data-dir="dl" data-limit="0">∞</button>
+                  <button type="button" class="limit-chip" data-dir="dl" data-limit="500K">500K</button>
+                  <button type="button" class="limit-chip" data-dir="dl" data-limit="1M">1M</button>
+                  <button type="button" class="limit-chip" data-dir="dl" data-limit="2M">2M</button>
+                  <button type="button" class="limit-chip" data-dir="dl" data-limit="5M">5M</button>
+                  <button type="button" class="limit-chip" data-dir="dl" data-limit="10M">10M</button>
+                </div>
+              </div>
+              <div class="limit-preset-group">
+                <span class="limit-preset-label" id="ulPresetLabel">Upload</span>
+                <div class="limit-chips" id="ulPresetChips">
+                  <button type="button" class="limit-chip" data-dir="ul" data-limit="0">∞</button>
+                  <button type="button" class="limit-chip" data-dir="ul" data-limit="256K">256K</button>
+                  <button type="button" class="limit-chip" data-dir="ul" data-limit="512K">512K</button>
+                  <button type="button" class="limit-chip" data-dir="ul" data-limit="1M">1M</button>
+                  <button type="button" class="limit-chip" data-dir="ul" data-limit="2M">2M</button>
+                  <button type="button" class="limit-chip" data-dir="ul" data-limit="5M">5M</button>
+                </div>
+              </div>
+              <div class="limit-switch-row">
+                <span class="limit-switch-label" id="scheduleLabel">Scheduled limit</span>
+                <button type="button" class="toggle-pill" id="scheduleToggleBtn" aria-pressed="false">
+                  <i class="toggle-knob"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="panel-section" id="taskListBlock">
           <div class="task-list" id="taskList" hidden></div>
+        </div>
+
+        <div class="panel-section" id="engineActionsBlock">
+          <div class="panel-extra">
+            <div class="limit-switch-row">
+              <span class="limit-switch-label" id="shutdownLabel">Shutdown when complete</span>
+              <button type="button" class="toggle-pill" id="shutdownToggleBtn" aria-pressed="false">
+                <i class="toggle-knob"></i>
+              </button>
+            </div>
+            <button type="button" class="button button-secondary block" id="restartEngineBtn">Restart engine</button>
+          </div>
         </div>
       </div>
     </section>
@@ -128,7 +207,7 @@
             <svg class="speed-arrow" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M256 432V96M128 224l128-128 128 128" /></svg>
             <em><span id="capsuleUpload">0 B</span>/s</em>
           </span>
-          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf">∞</span></span>
+          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf" id="capsuleUploadLimit">∞</span></span>
         </span>
         <span class="speed-row download">
           <span class="speed-text">
@@ -136,7 +215,7 @@
             <span class="speed-value"><span id="capsuleDownload">0 B</span></span>
             <span class="speed-unit">/s</span>
           </span>
-          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf">∞</span></span>
+          <span class="limit-zone"><span class="limit-sep">┊</span><span class="limit-value limit-inf" id="capsuleDownloadLimit">∞</span></span>
         </span>
       </span>
     </button>

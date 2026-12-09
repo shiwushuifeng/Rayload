@@ -26,12 +26,10 @@ import { resolveUserVisibleDownloadDir } from '@shared/utils/userVisibleDirector
 import { getUpdateProxy } from '@/composables/useUpdateFlow'
 import { resolveAppProxyUrl } from '@shared/utils/proxy'
 import { checkSyncDue } from '@shared/utils/syncSchedule'
+import { extractHistoryFilePaths } from './composables/useTaskLifecycle'
+import { detectResource, shouldIgnoreClipboardTextForAutoDetect } from '@shared/utils'
 import type { AppConfig, TauriUpdate } from '@shared/types'
 import App from './App.vue'
-import AppProviders from './AppProviders.vue'
-import AddWindow from './AddWindow.vue'
-import FloatWindow from './FloatWindow.vue'
-import FloatPanel from './FloatPanel.vue'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/transitions.css'
@@ -55,18 +53,8 @@ interface WebviewDownloadRequest {
 const windowLabel = getCurrentWindow().label
 const isAddWindow = windowLabel === 'add'
 const isFloatWindow = windowLabel === 'float' || windowLabel === 'float-panel'
-const secondary = isAddWindow
-  ? AddWindow
-  : windowLabel === 'float'
-    ? FloatWindow
-    : windowLabel === 'float-panel'
-      ? FloatPanel
-      : null
-const app = secondary ? createApp(() => h(AppProviders, null, () => h(secondary))) : createApp(App)
+const isSecondaryWindow = isAddWindow || isFloatWindow
 const pinia = createPinia()
-app.use(pinia)
-if (!secondary) app.use(router)
-app.use(i18n)
 
 // ── Global error boundary — catch all uncaught exceptions to log file ──
 // Register before preference hydration so startup failures do not disappear
@@ -77,9 +65,6 @@ window.addEventListener('error', (e) => {
 window.addEventListener('unhandledrejection', (e) => {
   logger.error('UnhandledRejection', e.reason)
 })
-app.config.errorHandler = (err) => {
-  logger.error('VueError', err)
-}
 
 // ── Production guard: suppress browser default context menu ─────────
 // In dev mode, keep the context menu for DevTools / Inspect Element.
@@ -88,7 +73,7 @@ if (import.meta.env.PROD) {
   document.addEventListener('contextmenu', (e) => e.preventDefault())
 }
 
-if (!secondary) {
+if (!isSecondaryWindow) {
   window.addEventListener('rayload-download-requested', (event) => {
     const request = (event as CustomEvent<WebviewDownloadRequest>).detail
     if (!request?.url) return
@@ -138,12 +123,27 @@ async function applyStartupLocale(): Promise<void> {
 // ── Add-task and floating window initialization ─────────────────────
 
 async function bootstrapSecondaryWindow(): Promise<void> {
-  await usePreferenceStore().loadPreference()
+  const [{ default: AppProviders }, { default: SecondaryComponent }, , scale] = await Promise.all([
+    import('./AppProviders.vue'),
+    isAddWindow
+      ? import('./AddWindow.vue')
+      : windowLabel === 'float'
+        ? import('./FloatWindow.vue')
+        : import('./FloatPanel.vue'),
+    usePreferenceStore().loadPreference(),
+    systemWindowScale(),
+  ])
   await applyStartupLocale()
+  const secondaryApp = createApp(() => h(AppProviders, null, () => h(SecondaryComponent)))
+  secondaryApp.use(pinia)
+  secondaryApp.use(i18n)
+  secondaryApp.config.errorHandler = (err) => {
+    logger.error('VueError', err)
+  }
   useTaskStore().setApi(aria2Api)
   // Taken before AppProviders zooms the page by the interface size.
-  app.provide(SYSTEM_WINDOW_SCALE, await systemWindowScale())
-  app.mount('#app')
+  secondaryApp.provide(SYSTEM_WINDOW_SCALE, scale)
+  secondaryApp.mount('#app')
 }
 
 // ── Window initialization ───────────────────────────────────────────
@@ -167,6 +167,14 @@ if (isFloatWindow) {
     await getCurrentWindow().destroy()
   })
 } else {
+  const app = createApp(App)
+  app.use(pinia)
+  app.use(router)
+  app.use(i18n)
+  app.config.errorHandler = (err) => {
+    logger.error('VueError', err)
+  }
+
   const preferenceStore = usePreferenceStore()
   const taskStore = useTaskStore()
   const appStore = useAppStore()
@@ -400,6 +408,7 @@ if (isFloatWindow) {
   }
 
   async function bootstrapMainWindow(): Promise<void> {
+    if (typeof performance !== 'undefined') performance.mark('rayload:bootstrap-start')
     // ── Phase 1: critical path → window visible ASAP ──────────────────────
     await preferenceStore.loadPreference()
 
@@ -410,6 +419,15 @@ if (isFloatWindow) {
     // on their first run. The native window is still hidden until
     // MainLayout.onMounted explicitly shows it.
     app.mount('#app')
+    if (typeof performance !== 'undefined') {
+      performance.mark('rayload:mounted')
+      try {
+        const entry = performance.measure('rayload:cold-start', 'rayload:bootstrap-start', 'rayload:mounted')
+        logger.debug('Perf.coldStart', `${Math.round(entry.duration)}ms`)
+      } catch {
+        // Ignore missing marks in test environments.
+      }
+    }
     void useBuildInfoStore().load()
     void drainAndroidSharedLinks()
     // The add-task window saves directory history and remembered locations,
@@ -417,6 +435,7 @@ if (isFloatWindow) {
     void import('@tauri-apps/api/event').then(({ listen }) => {
       void listen('add-window:closed', () => preferenceStore.reloadPreferenceFromDisk())
       void listen('float-window:mode', () => preferenceStore.reloadPreferenceFromDisk())
+      void listen('float-orb:config-changed', () => preferenceStore.reloadPreferenceFromDisk())
     })
     // Android has one WebView, so the add-task form stays in the main page.
     if (getPlatformType() !== 'android') {
@@ -485,7 +504,6 @@ if (isFloatWindow) {
         const runCleanup = async () => {
           try {
             const { runHistoryMaintenance } = await import('./composables/useStaleCleanup')
-            const { extractHistoryFilePaths } = await import('./composables/useTaskLifecycle')
             await runHistoryMaintenance({
               autoDeleteStaleRecords: !!preferenceStore.config?.autoDeleteStaleRecords,
               completedRecordRetentionDays: Number(preferenceStore.config?.completedRecordRetentionDays ?? 0),
@@ -570,7 +588,6 @@ if (isFloatWindow) {
           const { readText } = await import('@tauri-apps/plugin-clipboard-manager')
           const text = ((await readText()) || '').trim()
           if (!text) return
-          const { detectResource, shouldIgnoreClipboardTextForAutoDetect } = await import('@shared/utils')
           if (shouldIgnoreClipboardTextForAutoDetect(text) || !detectResource(text, clipboardConfig)) return
           if (await invokeCommand<boolean>('clipboard_offer', { text })) appStore.showAddTaskDialog()
         } catch (e) {

@@ -941,4 +941,35 @@ describe('TaskStore', () => {
       expect(store.consumeTorrentSource('abc123')).toBe('/new/path.torrent')
     })
   })
+
+  describe('snapshot reactivity optimization', () => {
+    it('exposes checkedGidSet and resubmittingGidSet for O(1) lookups', () => {
+      store.setChecked('gid1', true)
+      expect(store.checkedGidSet.has('gid1')).toBe(true)
+      expect(store.checkedGidSet.has('gid2')).toBe(false)
+      store.resubmittingGids = ['gid2']
+      expect(store.resubmittingGidSet.has('gid2')).toBe(true)
+    })
+
+    it('preserves object identity across applySnapshot for unchanged tasks while replacing changed ones', () => {
+      const initialA = makeMockTask('a', 'paused', { completedLength: '100' })
+      const initialB = makeMockTask('b', 'active', { completedLength: '200', downloadSpeed: '50' })
+      store.applySnapshot([initialA, initialB])
+
+      const firstA = store.taskList.find((task) => task.gid === 'a')
+      const firstB = store.taskList.find((task) => task.gid === 'b')
+      expect(firstA).toBeDefined()
+      expect(firstB).toBeDefined()
+
+      const nextA = makeMockTask('a', 'paused', { completedLength: '100' })
+      const nextB = makeMockTask('b', 'active', { completedLength: '350', downloadSpeed: '150' })
+      store.applySnapshot([nextA, nextB])
+
+      const updatedA = store.taskList.find((task) => task.gid === 'a')
+      const updatedB = store.taskList.find((task) => task.gid === 'b')
+      expect(updatedA).toBe(firstA)
+      expect(updatedB).not.toBe(firstB)
+      expect(updatedB?.completedLength).toBe('350')
+    })
+  })
 })

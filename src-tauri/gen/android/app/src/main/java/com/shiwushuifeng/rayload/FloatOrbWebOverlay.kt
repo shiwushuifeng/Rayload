@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -38,6 +39,7 @@ class FloatOrbWebOverlay(
   interface Callbacks {
     fun statusJson(): String
     fun command(action: String, gids: List<String>): Boolean
+    fun commandAction(action: String, payload: String): Boolean
     fun openApp(): Boolean
     fun log(message: String)
   }
@@ -191,7 +193,17 @@ class FloatOrbWebOverlay(
       override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
         view?.postDelayed({
-          view.evaluateJavascript("window.__rayloadReset && window.__rayloadReset()", null)
+          if (hiddenToEdge) return@postDelayed
+          if (expanded) setExpanded(false)
+          if (collapsed) {
+            val sideName = if (collapsedSide < 0) "left" else "right"
+            view.evaluateJavascript(
+              "window.__rayloadSetCollapsed && window.__rayloadSetCollapsed(true,'$sideName')",
+              null,
+            )
+          } else {
+            view.evaluateJavascript("window.__rayloadReset && window.__rayloadReset()", null)
+          }
         }, 100)
       }
     }
@@ -216,7 +228,7 @@ class FloatOrbWebOverlay(
     }
 
   private fun applySize(widthCss: Float, heightCss: Float) {
-    if (expanded || collapsed) return
+    if (expanded || collapsed || hiddenToEdge) return
     val view = webView ?: return
     val layout = params ?: return
     val (screenWidth, screenHeight) = screenSize()
@@ -235,22 +247,33 @@ class FloatOrbWebOverlay(
   }
 
   private fun setExpanded(value: Boolean) {
+    if (value && hiddenToEdge) return
     if (expanded == value) return
     val view = webView ?: return
     val layout = params ?: return
     val (screenWidth, screenHeight) = screenSize()
+    val maxCapsuleWidth = dp(260f).toInt().coerceAtLeast(baseWidth)
+    val maxCapsuleHeight = dp(80f).toInt().coerceAtLeast(baseHeight)
     if (value) {
       savedX = layout.x
       savedY = layout.y
-      savedWidth = layout.width
-      savedHeight = layout.height
+      savedWidth = layout.width.coerceIn(dp(76f).toInt(), maxCapsuleWidth)
+      savedHeight = layout.height.coerceIn(dp(46f).toInt(), maxCapsuleHeight)
       layout.width = screenWidth
       layout.height = screenHeight
       layout.x = 0
       layout.y = 0
+    } else if (collapsed) {
+      val chipWidth = dp(100f).toInt()
+      layout.width = chipWidth
+      layout.height = baseHeight
+      layout.x = if (collapsedSide < 0) 0 else (screenWidth - chipWidth).coerceAtLeast(0)
+      layout.y = savedY.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     } else {
-      layout.width = if (savedWidth > 0) savedWidth else baseWidth
-      layout.height = if (savedHeight > 0) savedHeight else baseHeight
+      val restoreWidth = (if (savedWidth > 0) savedWidth else baseWidth).coerceIn(dp(76f).toInt(), maxCapsuleWidth)
+      val restoreHeight = (if (savedHeight > 0) savedHeight else baseHeight).coerceIn(dp(46f).toInt(), maxCapsuleHeight)
+      layout.width = restoreWidth
+      layout.height = restoreHeight
       layout.x = savedX.coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
       layout.y = savedY.coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     }
@@ -304,10 +327,19 @@ class FloatOrbWebOverlay(
     if (!dragSessionActive) beginDrag()
     val (screenWidth, screenHeight) = screenSize()
     val dx = (dxCss * density).toInt()
+    val dy = (dyCss * density).toInt()
     if (collapsed) {
       val outward = (collapsedSide < 0 && dx < 0) || (collapsedSide > 0 && dx > 0)
+      val inward = (collapsedSide < 0 && dx > 0) || (collapsedSide > 0 && dx < 0)
       if (outward) {
         dragOutward += abs(dx)
+        return
+      }
+      if (!inward) {
+        if (dy != 0) {
+          layout.y = (layout.y + dy).coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
+          runCatching { windowManager.updateViewLayout(view, layout) }
+        }
         return
       }
       expandCollapsed()
@@ -322,7 +354,7 @@ class FloatOrbWebOverlay(
     }
     layout.x = (layout.x + dx)
       .coerceIn(0, (screenWidth - layout.width).coerceAtLeast(0))
-    layout.y = (layout.y + (dyCss * density).toInt())
+    layout.y = (layout.y + dy)
       .coerceIn(0, (screenHeight - layout.height).coerceAtLeast(0))
     runCatching { windowManager.updateViewLayout(view, layout) }
   }
@@ -419,11 +451,12 @@ class FloatOrbWebOverlay(
     showHandle()
   }
 
+  @SuppressLint("ClickableViewAccessibility")
   private fun showHandle() {
     removeHandle()
     val (screenWidth, screenHeight) = screenSize()
-    val touchWidth = dp(24f).toInt().coerceAtLeast(1)
-    val touchHeight = dp(48f).toInt().coerceAtLeast(1)
+    val touchWidth = dp(36f).toInt().coerceAtLeast(1)
+    val touchHeight = dp(64f).toInt().coerceAtLeast(1)
     val tabWidth = dp(12f).toInt().coerceAtLeast(1)
     val tabHeight = dp(42f).toInt().coerceAtLeast(1)
     val gripWidth = dp(3f).toInt().coerceAtLeast(1)
@@ -471,13 +504,70 @@ class FloatOrbWebOverlay(
       addView(grip, FrameLayout.LayoutParams(gripWidth, gripHeight, Gravity.CENTER))
     }
     val tabGravity = (if (hiddenSide < 0) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+    val layout = layoutParams(touchWidth, touchHeight, x, y)
     val handle = FrameLayout(context).apply {
       contentDescription = "Rayload"
+      isClickable = true
       addView(tab, FrameLayout.LayoutParams(tabWidth, tabHeight, tabGravity))
-      setOnClickListener { restoreFromEdge() }
+      var downRawX = 0f
+      var downRawY = 0f
+      var startY = 0
+      var triggered = false
+      var draggingY = false
+      val slideTrigger = dp(8f)
+      val ySlop = dp(10f)
+      val tapSlop = dp(14f)
+      setOnTouchListener { v, event ->
+        when (event.actionMasked) {
+          MotionEvent.ACTION_DOWN -> {
+            downRawX = event.rawX
+            downRawY = event.rawY
+            startY = layout.y
+            triggered = false
+            draggingY = false
+            true
+          }
+          MotionEvent.ACTION_MOVE -> {
+            if (triggered) return@setOnTouchListener true
+            val dx = event.rawX - downRawX
+            val dy = event.rawY - downRawY
+            val inward = if (hiddenSide < 0) dx else -dx
+            if (inward >= slideTrigger) {
+              triggered = true
+              restoreFromEdge()
+              return@setOnTouchListener true
+            }
+            if (draggingY || abs(dy) >= ySlop) {
+              draggingY = true
+              val (_, currentHeight) = screenSize()
+              layout.y = (startY + dy.toInt()).coerceIn(0, (currentHeight - layout.height).coerceAtLeast(0))
+              hiddenY = (layout.y + layout.height / 2 - baseHeight / 2)
+                .coerceIn(0, (currentHeight - baseHeight).coerceAtLeast(0))
+              runCatching { windowManager.updateViewLayout(v, layout) }
+            }
+            true
+          }
+          MotionEvent.ACTION_UP -> {
+            val dx = abs(event.rawX - downRawX)
+            val dy = abs(event.rawY - downRawY)
+            if (!triggered && !draggingY && dx < tapSlop && dy < tapSlop) {
+              triggered = true
+              v.performClick()
+              restoreFromEdge()
+            }
+            draggingY = false
+            true
+          }
+          MotionEvent.ACTION_CANCEL -> {
+            triggered = false
+            draggingY = false
+            true
+          }
+          else -> false
+        }
+      }
     }
     updateGestureExclusion(handle, touchWidth, touchHeight)
-    val layout = layoutParams(touchWidth, touchHeight, x, y)
     try {
       windowManager.addView(handle, layout)
       handleView = handle
@@ -534,6 +624,7 @@ class FloatOrbWebOverlay(
     layout.y = hiddenY.coerceIn(0, (screenHeight - height).coerceAtLeast(0))
     hiddenToEdge = false
     hiddenSide = 0
+    expanded = false
     collapsed = true
     collapsedSide = side
     dragSessionActive = false
@@ -594,6 +685,10 @@ class FloatOrbWebOverlay(
     @JavascriptInterface
     fun command(action: String, gidsJson: String): Boolean =
       callbacks.command(action, parseGids(gidsJson))
+
+    @JavascriptInterface
+    fun commandAction(action: String, payloadJson: String): Boolean =
+      callbacks.commandAction(action, payloadJson)
 
     @JavascriptInterface
     fun openApp(): Boolean {

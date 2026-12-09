@@ -11,7 +11,9 @@ const props = withDefaults(
   { duration: 520 },
 )
 
-const displayValue = ref(Number.isFinite(props.value) ? props.value : 0)
+const initialValue = Number.isFinite(props.value) ? props.value : 0
+let displayValue = initialValue
+const formattedText = ref(props.formatter(initialValue))
 let frameId = 0
 
 function prefersReducedMotion(): boolean {
@@ -20,6 +22,14 @@ function prefersReducedMotion(): boolean {
     document.documentElement.classList.contains('reduce-motion') ||
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
   )
+}
+
+function setDisplay(value: number) {
+  displayValue = value
+  const nextText = props.formatter(value)
+  if (nextText !== formattedText.value) {
+    formattedText.value = nextText
+  }
 }
 
 function stopAnimation() {
@@ -32,17 +42,17 @@ function stopAnimation() {
 function animateTo(next: number) {
   stopAnimation()
   if (!Number.isFinite(next)) {
-    displayValue.value = 0
+    setDisplay(0)
     return
   }
-  if (prefersReducedMotion()) {
-    displayValue.value = next
+  if (prefersReducedMotion() || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+    setDisplay(next)
     return
   }
 
-  const from = displayValue.value
+  const from = displayValue
   if (Math.abs(next - from) < 0.5) {
-    displayValue.value = next
+    setDisplay(next)
     return
   }
 
@@ -51,10 +61,10 @@ function animateTo(next: number) {
   const step = (now: number) => {
     const progress = Math.min(1, (now - start) / duration)
     const eased = 1 - (1 - progress) ** 3
-    displayValue.value = from + (next - from) * eased
+    setDisplay(from + (next - from) * eased)
     if (progress < 1) frameId = requestAnimationFrame(step)
     else {
-      displayValue.value = next
+      setDisplay(next)
       frameId = 0
     }
   }
@@ -66,11 +76,19 @@ watch(
   (next) => animateTo(next),
 )
 
+watch(
+  () => props.formatter,
+  () => {
+    const nextText = props.formatter(displayValue)
+    if (nextText !== formattedText.value) formattedText.value = nextText
+  },
+)
+
 onBeforeUnmount(stopAnimation)
 </script>
 
 <template>
-  <span class="animated-number">{{ props.formatter(displayValue) }}</span>
+  <span class="animated-number">{{ formattedText }}</span>
 </template>
 
 <style scoped>

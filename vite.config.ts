@@ -46,7 +46,6 @@ export default defineConfig(async () => ({
       },
       output: {
         manualChunks: {
-          'naive-ui': ['naive-ui'],
           'tauri-api': [
             '@tauri-apps/api',
             '@tauri-apps/plugin-shell',

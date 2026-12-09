@@ -774,16 +774,18 @@ function handleRestartEngine() {
               </div>
             </div>
 
-            <div v-if="orbOptions.showCounts" class="status-grid">
-              <div class="status-cell">
-                <span class="status-label">{{ t('task.status-active') }}</span>
-                <strong class="status-value">{{ stat.numActive }}</strong>
-              </div>
-              <div class="status-cell">
-                <span class="status-label">{{ t('task.status-waiting') }}</span>
-                <strong class="status-value">{{ stat.numWaiting }}</strong>
-              </div>
-              <div class="status-cell status-cell--wide">
+            <div v-if="orbOptions.showCounts || orbOptions.showConnectionQuality" class="status-grid">
+              <template v-if="orbOptions.showCounts">
+                <div class="status-cell">
+                  <span class="status-label">{{ t('task.status-active') }}</span>
+                  <strong class="status-value">{{ stat.numActive }}</strong>
+                </div>
+                <div class="status-cell">
+                  <span class="status-label">{{ t('task.status-waiting') }}</span>
+                  <strong class="status-value">{{ stat.numWaiting }}</strong>
+                </div>
+              </template>
+              <div v-if="orbOptions.showConnectionQuality" class="status-cell status-cell--wide">
                 <span class="status-label">{{ t('app.speedometer-connection-quality') }}</span>
                 <span class="quality-value" :class="'quality-' + connectionQuality.tone">
                   <span class="quality-bars" aria-hidden="true">
@@ -933,8 +935,8 @@ function handleRestartEngine() {
               </NCollapseTransition>
             </div>
 
-            <div class="panel-extra">
-              <div class="limit-switch-row panel-extra-row">
+            <div v-if="orbOptions.showEngineActions || orbOptions.showSpeedLimit" class="panel-extra">
+              <div v-if="orbOptions.showEngineActions" class="limit-switch-row panel-extra-row">
                 <span class="limit-row-label">
                   <NIcon :size="12"><PowerOutline /></NIcon>
                   {{ t('preferences.shutdown-when-complete') }}
@@ -943,6 +945,7 @@ function handleRestartEngine() {
               </div>
               <div class="panel-extra-actions">
                 <NButton
+                  v-if="orbOptions.showEngineActions"
                   size="small"
                   block
                   secondary
@@ -955,7 +958,7 @@ function handleRestartEngine() {
                   </template>
                   {{ t('preferences.engine-restart-btn') }}
                 </NButton>
-                <NButton type="primary" size="small" block @click="handleApply">
+                <NButton v-if="orbOptions.showSpeedLimit" type="primary" size="small" block @click="handleApply">
                   {{ t('app.speedometer-apply') }}
                 </NButton>
               </div>

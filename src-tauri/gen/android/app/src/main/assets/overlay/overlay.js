@@ -13,14 +13,27 @@
   const taskProgress = document.getElementById('taskProgress')
   const taskList = document.getElementById('taskList')
   const sessionBlock = document.getElementById('sessionBlock')
-  const countsBlock = document.getElementById('countsBlock')
+  const countsAndQualityBlock = document.getElementById('countsAndQualityBlock')
+  const activeCell = document.getElementById('activeCell')
+  const waitingCell = document.getElementById('waitingCell')
+  const progressCell = document.getElementById('progressCell')
+  const qualityCell = document.getElementById('qualityCell')
   const currentBlock = document.getElementById('currentBlock')
   const historyBlock = document.getElementById('historyBlock')
+  const lanDevicesBlock = document.getElementById('lanDevicesBlock')
+  const lanPeersList = document.getElementById('lanPeersList')
+  const lanPeersEmpty = document.getElementById('lanPeersEmpty')
   const quickActionsBlock = document.getElementById('quickActionsBlock')
+  const speedLimitBlock = document.getElementById('speedLimitBlock')
   const taskListBlock = document.getElementById('taskListBlock')
+  const engineActionsBlock = document.getElementById('engineActionsBlock')
   const state = {
     data: null,
+    optimisticPatch: null,
+    optimisticUntil: 0,
     expanded: false,
+    limitExpanded: false,
+    restarting: false,
     dragging: false,
     moved: false,
     downX: 0,
@@ -75,6 +88,24 @@
     today: 'Today',
     total: 'Total',
     completed: 'Completed',
+    online: 'Online',
+    offline: 'Offline',
+    wifi: 'Wi-Fi',
+    cellular: 'Mobile',
+    connection: 'Connection',
+    qualityIdle: 'Idle',
+    qualityExcellent: 'Excellent',
+    qualityGood: 'Good',
+    qualityFair: 'Fair',
+    qualityWeak: 'Weak',
+    lanDevices: 'LAN devices',
+    lanNone: 'No online devices',
+    lanTasks: 'tasks',
+    speedLimit: 'Speed limit',
+    schedule: 'Scheduled limit',
+    shutdown: 'Shutdown when complete',
+    restartEngine: 'Restart engine',
+    restartingEngine: 'Restarting...',
   }
   const ZH = {
     live: '实时状态',
@@ -99,6 +130,24 @@
     today: '今日',
     total: '累计',
     completed: '已完成',
+    online: '在线',
+    offline: '离线',
+    wifi: 'Wi-Fi',
+    cellular: '移动网络',
+    connection: '连接评估',
+    qualityIdle: '空闲',
+    qualityExcellent: '极佳',
+    qualityGood: '良好',
+    qualityFair: '一般',
+    qualityWeak: '较慢',
+    lanDevices: '局域网设备',
+    lanNone: '暂无在线设备',
+    lanTasks: '个任务',
+    speedLimit: '速度限制',
+    schedule: '定时限速',
+    shutdown: '完成后自动关机',
+    restartEngine: '重启下载引擎',
+    restartingEngine: '正在重启...',
   }
 
   function text(id, value) {
@@ -153,11 +202,50 @@
     return zh ? ZH : EN
   }
 
-  function statusText(data) {
-    if (data.paused) return labels().paused
-    if (data.active) return labels().downloading
-    if (data.count > 0) return labels().waitingState
-    return labels().idle
+  function formatLimitBadge(value) {
+    const raw = String(value || '').trim().toUpperCase()
+    if (!raw || raw === '0') return '∞'
+    const match = /^(\d+\.?\d*)([KMG])$/.exec(raw)
+    if (!match) return '∞'
+    const num = Number(match[1])
+    const unit = match[2]
+    if (!Number.isFinite(num) || num <= 0) return '∞'
+    if (unit === 'K' && num >= 1024 && num % 1024 === 0) return `${num / 1024} M/s`
+    if (unit === 'M' && num >= 1024 && num % 1024 === 0) return `${num / 1024} G/s`
+    return `${num} ${unit}/s`
+  }
+
+  function updateNetworkStatus(L) {
+    const online = navigator.onLine !== false
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection
+    const type = (conn && (conn.type || conn.effectiveType)) || ''
+    let label = L.online
+    if (!online) {
+      label = L.offline
+    } else if (type === 'wifi') {
+      label = L.wifi
+    } else if (['cellular', 'slow-2g', '2g', '3g', '4g'].indexOf(type) >= 0) {
+      label = type === 'cellular' ? L.cellular : `${L.cellular} · ${type.toUpperCase()}`
+    }
+    const pill = document.getElementById('networkPill')
+    if (pill) pill.classList.toggle('is-offline', !online)
+    text('networkLabel', label)
+    return online
+  }
+
+  function resolveConnectionQuality(online, activeCount, downloadSpeed, L) {
+    if (!online) return { label: L.offline, tone: 'error', level: 0 }
+    if (activeCount === 0) return { label: L.qualityIdle, tone: 'muted', level: 0 }
+    if (downloadSpeed >= 2 * 1024 * 1024) return { label: L.qualityExcellent, tone: 'success', level: 4 }
+    if (downloadSpeed >= 512 * 1024) return { label: L.qualityGood, tone: 'success', level: 3 }
+    if (downloadSpeed > 0) return { label: L.qualityFair, tone: 'waiting', level: 2 }
+    return { label: L.qualityWeak, tone: 'error', level: 1 }
+  }
+
+  function setToggleState(el, checked) {
+    if (!el) return
+    el.classList.toggle('is-on', !!checked)
+    el.setAttribute('aria-pressed', checked ? 'true' : 'false')
   }
 
   function applyTheme(data) {
@@ -188,17 +276,33 @@
     const progress = number(data.progress, 0)
     const tasks = Array.isArray(data.tasks) ? data.tasks : []
     const idle = !active && !data.paused && count === 0
+    const limited = !!data.speedLimitEnabled
+    const dlLimit = String(data.downloadLimit || '0').trim().toUpperCase() || '0'
+    const ulLimit = String(data.uploadLimit || '0').trim().toUpperCase() || '0'
     const options = data.options && typeof data.options === 'object' ? data.options : {}
 
     applyTheme(data)
 
     capsule.classList.toggle('idle', idle)
+    capsule.classList.toggle('limited', limited)
     capsule.classList.toggle('is-collapsed', state.collapsed)
     capsule.classList.toggle('dock-left', state.collapsed && state.side === 'left')
     capsule.classList.toggle('dock-right', state.collapsed && state.side === 'right')
     text('capsuleDownload', formatSpeed(down))
     text('capsuleUpload', formatSpeed(up))
     text('collapsedDownload', formatSpeed(down))
+    const dlBadgeEl = document.getElementById('capsuleDownloadLimit')
+    const ulBadgeEl = document.getElementById('capsuleUploadLimit')
+    const dlBadgeText = limited ? formatLimitBadge(dlLimit) : '∞'
+    const ulBadgeText = limited ? formatLimitBadge(ulLimit) : '∞'
+    if (dlBadgeEl) {
+      dlBadgeEl.textContent = dlBadgeText
+      dlBadgeEl.classList.toggle('limit-inf', dlBadgeText === '∞')
+    }
+    if (ulBadgeEl) {
+      ulBadgeEl.textContent = ulBadgeText
+      ulBadgeEl.classList.toggle('limit-inf', ulBadgeText === '∞')
+    }
 
     if (!state.expanded) {
       reportSize()
@@ -207,18 +311,19 @@
 
     const activeCount = number(data.activeCount, active ? 1 : 0)
     const waitingCount = number(data.waitingCount, data.paused ? count : 0)
+    const online = updateNetworkStatus(L)
     text('panelEyebrow', L.live)
     text('downloadLabel', L.download)
     text('uploadLabel', L.upload)
     text('activeLabel', L.active)
     text('waitingLabel', L.waiting)
     text('progressLabel', L.progress)
+    text('qualityLabel', L.connection)
     text('heroDownload', formatSpeed(down))
     text('heroUpload', formatSpeed(up))
     text('activeValue', String(activeCount))
     text('waitingValue', String(waitingCount))
     text('progressValue', `${Math.round(progress)}%`)
-    text('networkLabel', statusText(data))
     text('pauseAll', L.pauseAll)
     text('resumeAll', L.resumeAll)
     text('openAppLabel', L.openShort)
@@ -235,6 +340,17 @@
     text('historyToday', formatBytes(data.historyTodayBytes))
     text('historyTotal', formatBytes(data.historyTotalBytes))
     text('historyTasks', String(number(data.historyTasks, 0)))
+
+    const quality = resolveConnectionQuality(online, activeCount, down, L)
+    const qualityWrap = document.getElementById('qualityValueWrap')
+    if (qualityWrap) qualityWrap.className = `quality-value quality-${quality.tone}`
+    const qualityBars = document.getElementById('qualityBars')
+    if (qualityBars) {
+      for (let idx = 0; idx < qualityBars.children.length; idx += 1) {
+        qualityBars.children[idx].classList.toggle('on', idx < quality.level)
+      }
+    }
+    text('qualityLabelText', quality.label)
 
     const pauseAllBtn = document.getElementById('pauseAll')
     const resumeAllBtn = document.getElementById('resumeAll')
@@ -253,11 +369,55 @@
     if (pauseAllBtn) pauseAllBtn.disabled = !hasPausable
     if (resumeAllBtn) resumeAllBtn.disabled = !hasResumable
 
+    const showCounts = options.showCounts !== false
+    const showQuality = options.showConnectionQuality !== false
     sessionBlock.hidden = options.showSession === false
-    countsBlock.hidden = options.showCounts === false
+    countsAndQualityBlock.hidden = !showCounts && !showQuality
+    if (activeCell) activeCell.hidden = !showCounts
+    if (waitingCell) waitingCell.hidden = !showCounts
+    if (progressCell) progressCell.hidden = !showCounts
+    if (qualityCell) qualityCell.hidden = !showQuality
     historyBlock.hidden = options.showHistory === false
+    lanDevicesBlock.hidden = options.showLanDevices === false
     if (quickActionsBlock) quickActionsBlock.hidden = options.showQuickActions === false
+    speedLimitBlock.hidden = options.showSpeedLimit === false
     taskListBlock.hidden = options.showTaskList === false || tasks.length === 0
+    engineActionsBlock.hidden = options.showEngineActions === false
+
+    text('lanDevicesLabel', L.lanDevices)
+    text('lanPeersEmpty', L.lanNone)
+    renderLanPeers(Array.isArray(data.lanPeers) ? data.lanPeers : [], L)
+
+    text('speedLimitTitle', L.speedLimit)
+    text('dlPresetLabel', L.download)
+    text('ulPresetLabel', L.upload)
+    text('scheduleLabel', L.schedule)
+    text(
+      'limitSummary',
+      limited ? `↓ ${formatLimitBadge(dlLimit)} ↑ ${formatLimitBadge(ulLimit)}` : '↓ ∞ ↑ ∞',
+    )
+    setToggleState(document.getElementById('limitToggleBtn'), limited)
+    setToggleState(document.getElementById('scheduleToggleBtn'), !!data.speedScheduleEnabled)
+    const limitBody = document.getElementById('limitCardBody')
+    const limitHead = document.getElementById('limitCardHead')
+    const limitChevron = document.getElementById('limitChevron')
+    if (limitBody) limitBody.hidden = !state.limitExpanded
+    if (limitHead) limitHead.setAttribute('aria-expanded', state.limitExpanded ? 'true' : 'false')
+    if (limitChevron) limitChevron.classList.toggle('is-open', state.limitExpanded)
+    document.querySelectorAll('.limit-chip').forEach(function (chip) {
+      const dir = chip.getAttribute('data-dir')
+      const val = String(chip.getAttribute('data-limit') || '').toUpperCase()
+      const currentVal = dir === 'dl' ? dlLimit : ulLimit
+      chip.classList.toggle('is-selected', currentVal === val)
+    })
+
+    text('shutdownLabel', L.shutdown)
+    setToggleState(document.getElementById('shutdownToggleBtn'), !!data.shutdownWhenComplete)
+    const restartBtn = document.getElementById('restartEngineBtn')
+    if (restartBtn) {
+      restartBtn.disabled = state.restarting
+      restartBtn.textContent = state.restarting ? L.restartingEngine : L.restartEngine
+    }
 
     document.documentElement.style.setProperty(
       '--panel-scale',
@@ -301,6 +461,32 @@
     })
     row.append(name, meta, action)
     return row
+  }
+
+  function renderLanPeers(peers, L) {
+    text('lanPeersCount', String(peers.length))
+    if (!lanPeersList || !lanPeersEmpty) return
+    lanPeersList.hidden = peers.length === 0
+    lanPeersEmpty.hidden = peers.length > 0
+    if (peers.length === 0) {
+      if (lanPeersList.childElementCount > 0) lanPeersList.replaceChildren()
+      return
+    }
+    const rows = peers.slice(0, 4).map(function (peer) {
+      const row = document.createElement('div')
+      row.className = 'lan-peers__row'
+      const dot = document.createElement('span')
+      dot.className = 'lan-peer-dot'
+      const name = document.createElement('strong')
+      name.textContent = peer.name || peer.id || 'Peer'
+      const speed = document.createElement('span')
+      speed.textContent = `${formatSpeed(peer.downloadSpeed)}/s`
+      const tasksEl = document.createElement('span')
+      tasksEl.textContent = `${number(peer.activeTasks, 0)} ${L.lanTasks}`
+      row.append(dot, name, speed, tasksEl)
+      return row
+    })
+    lanPeersList.replaceChildren.apply(lanPeersList, rows)
   }
 
   function renderTasks(tasks) {
@@ -352,6 +538,15 @@
       return raw ? JSON.parse(raw) : null
     } catch (_) {
       return null
+    }
+  }
+
+  function bridgeCommandAction(action, payload) {
+    if (!bridge || typeof bridge.commandAction !== 'function') return
+    try {
+      bridge.commandAction(action, payload ? JSON.stringify(payload) : '{}')
+    } catch (_) {
+      /* bridge unavailable during teardown */
     }
   }
 
@@ -492,6 +687,68 @@
   document.getElementById('resumeAll').addEventListener('click', function () {
     bridgeCommand('resume', [])
   })
+  function applyOptimisticPatch(patch) {
+    state.optimisticPatch = Object.assign({}, state.optimisticPatch || {}, patch)
+    state.optimisticUntil = Date.now() + 1400
+    if (state.data) {
+      Object.assign(state.data, state.optimisticPatch)
+      render()
+    }
+  }
+
+  document.getElementById('limitCardHead').addEventListener('click', function () {
+    state.limitExpanded = !state.limitExpanded
+    render()
+  })
+  document.getElementById('limitToggleBtn').addEventListener('click', function (event) {
+    event.stopPropagation()
+    const nextEnabled = !(state.data && state.data.speedLimitEnabled)
+    const patch = { speedLimitEnabled: nextEnabled }
+    if (
+      nextEnabled &&
+      (!state.data ||
+        ((!state.data.downloadLimit || state.data.downloadLimit === '0') &&
+          (!state.data.uploadLimit || state.data.uploadLimit === '0')))
+    ) {
+      patch.downloadLimit = '2M'
+    }
+    applyOptimisticPatch(patch)
+    bridgeCommandAction('toggle_limit')
+  })
+  document.getElementById('scheduleToggleBtn').addEventListener('click', function () {
+    applyOptimisticPatch({ speedScheduleEnabled: !(state.data && state.data.speedScheduleEnabled) })
+    bridgeCommandAction('toggle_schedule')
+  })
+  document.getElementById('shutdownToggleBtn').addEventListener('click', function () {
+    applyOptimisticPatch({ shutdownWhenComplete: !(state.data && state.data.shutdownWhenComplete) })
+    bridgeCommandAction('toggle_shutdown')
+  })
+  document.getElementById('restartEngineBtn').addEventListener('click', function () {
+    if (state.restarting) return
+    state.restarting = true
+    render()
+    bridgeCommandAction('restart_engine')
+    window.setTimeout(function () {
+      state.restarting = false
+      render()
+    }, 3500)
+  })
+  document.querySelectorAll('.limit-chip').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      const dir = chip.getAttribute('data-dir')
+      const value = chip.getAttribute('data-limit') || '0'
+      const currentDl = (state.data && state.data.downloadLimit) || '0'
+      const currentUl = (state.data && state.data.uploadLimit) || '0'
+      const nextDl = dir === 'dl' ? value : currentDl
+      const nextUl = dir === 'ul' ? value : currentUl
+      applyOptimisticPatch({
+        downloadLimit: nextDl,
+        uploadLimit: nextUl,
+        speedLimitEnabled: nextDl !== '0' || nextUl !== '0',
+      })
+      bridgeCommandAction('set_limit', { downloadLimit: nextDl, uploadLimit: nextUl })
+    })
+  })
   document.getElementById('openApp').addEventListener('click', function () {
     closePanel()
     if (bridge && typeof bridge.openApp === 'function') {
@@ -511,17 +768,29 @@
 
   window.__rayloadCollapse = closePanel
   window.__rayloadSetCollapsed = function (collapsed, side) {
-    state.collapsed = !!collapsed
+    const nextCollapsed = !!collapsed
+    const wasExpanded = state.expanded
+    state.collapsed = nextCollapsed
     state.side = side === 'right' ? 'right' : 'left'
     state.expanded = false
-    state.dragging = false
-    state.moved = false
+    if (nextCollapsed) {
+      state.dragging = false
+      state.moved = false
+    }
     document.body.classList.remove('expanded')
     state.lastWidth = 0
     state.lastHeight = 0
+    if (wasExpanded && bridge && typeof bridge.setExpanded === 'function') {
+      try {
+        bridge.setExpanded(false)
+      } catch (_) {
+        /* ignore */
+      }
+    }
     render()
   }
   window.__rayloadReset = function () {
+    const wasExpanded = state.expanded
     state.expanded = false
     state.dragging = false
     state.moved = false
@@ -530,12 +799,26 @@
     document.body.classList.remove('expanded')
     state.lastWidth = 0
     state.lastHeight = 0
+    if (wasExpanded && bridge && typeof bridge.setExpanded === 'function') {
+      try {
+        bridge.setExpanded(false)
+      } catch (_) {
+        /* ignore */
+      }
+    }
     render()
   }
 
   function tick() {
     const next = bridgeStatus()
-    if (next) state.data = next
+    if (next) {
+      if (state.optimisticPatch && Date.now() < state.optimisticUntil) {
+        Object.assign(next, state.optimisticPatch)
+      } else {
+        state.optimisticPatch = null
+      }
+      state.data = next
+    }
     render()
     window.setTimeout(tick, 500)
   }

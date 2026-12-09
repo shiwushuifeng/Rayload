@@ -170,23 +170,27 @@ export function setAndroidFloatOrbEnabled(enabled: boolean): boolean {
 export interface AndroidFloatOrbOptions {
   showSession: boolean
   showCounts: boolean
+  showConnectionQuality: boolean
   showCurrent: boolean
   showHistory: boolean
   showTaskList: boolean
   showQuickActions: boolean
   showLanDevices: boolean
   showSpeedLimit: boolean
+  showEngineActions: boolean
 }
 
 export const DEFAULT_ANDROID_FLOAT_ORB_OPTIONS: AndroidFloatOrbOptions = {
   showSession: true,
   showCounts: true,
+  showConnectionQuality: true,
   showCurrent: true,
   showHistory: true,
   showTaskList: true,
   showQuickActions: true,
   showLanDevices: true,
   showSpeedLimit: true,
+  showEngineActions: true,
 }
 
 /** Reads the native panel visibility switches, falling back to all-on. */
@@ -198,12 +202,14 @@ export function readAndroidFloatOrbOptions(): AndroidFloatOrbOptions {
     return {
       showSession: parsed.showSession !== false,
       showCounts: parsed.showCounts !== false,
+      showConnectionQuality: parsed.showConnectionQuality !== false,
       showCurrent: parsed.showCurrent !== false,
       showHistory: parsed.showHistory !== false,
       showTaskList: parsed.showTaskList !== false,
       showQuickActions: parsed.showQuickActions !== false,
       showLanDevices: parsed.showLanDevices !== false,
       showSpeedLimit: parsed.showSpeedLimit !== false,
+      showEngineActions: parsed.showEngineActions !== false,
     }
   } catch {
     return { ...DEFAULT_ANDROID_FLOAT_ORB_OPTIONS }

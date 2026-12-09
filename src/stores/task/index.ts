@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { canSelectMedia } from '@shared/utils/media'
 import { isPendingMagnetSelectionTask } from '@/composables/useMagnetFlow'
 import { useTaskSelectionStore, type SelectionRequest } from '@/stores/taskSelection'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, markRaw, reactive, ref, shallowRef, watch } from 'vue'
 import { EMPTY_STRING } from '@shared/constants'
 import { checkTaskIsEd2kSearch } from '@shared/utils'
 import { logger } from '@shared/logger'
@@ -17,7 +17,7 @@ import type {
   HistoryRecord,
 } from '@shared/types'
 
-import { mergeHistoryIntoTasks, isMetadataTask } from '@/composables/useTaskLifecycle'
+import { historyRecordToTask, isMetadataTask } from '@/composables/useTaskLifecycle'
 import {
   registerAddedAt,
   getAddedAt,
@@ -56,6 +56,90 @@ function normalizeTaskScope(list: string): TaskScope {
   return TASK_SCOPES.includes(list as TaskScope) ? (list as TaskScope) : 'all'
 }
 
+function isSameTaskFiles(prev: Aria2File[], next: Aria2File[]): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i++) {
+    const pf = prev[i]
+    const nf = next[i]
+    if (
+      pf?.path !== nf?.path ||
+      pf?.selected !== nf?.selected ||
+      pf?.completedLength !== nf?.completedLength ||
+      pf?.length !== nf?.length
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function isSameTaskSnapshot(prev: Aria2Task, next: Aria2Task): boolean {
+  if (prev === next) return true
+  if (
+    prev.gid !== next.gid ||
+    prev.status !== next.status ||
+    prev.totalLength !== next.totalLength ||
+    prev.completedLength !== next.completedLength ||
+    prev.uploadLength !== next.uploadLength ||
+    prev.downloadSpeed !== next.downloadSpeed ||
+    prev.uploadSpeed !== next.uploadSpeed ||
+    prev.connections !== next.connections ||
+    prev.numSeeders !== next.numSeeders ||
+    prev.seeder !== next.seeder ||
+    prev.dir !== next.dir ||
+    prev.infoHash !== next.infoHash ||
+    prev.errorCode !== next.errorCode ||
+    prev.errorMessage !== next.errorMessage ||
+    prev.verifiedLength !== next.verifiedLength ||
+    prev.verifyIntegrityPending !== next.verifyIntegrityPending ||
+    prev.selectionManaged !== next.selectionManaged ||
+    prev.selectionPrompt !== next.selectionPrompt ||
+    prev.filesTotal !== next.filesTotal ||
+    prev.following !== next.following ||
+    prev.belongsTo !== next.belongsTo ||
+    prev.bitfield !== next.bitfield ||
+    (prev.followedBy?.length ?? 0) !== (next.followedBy?.length ?? 0)
+  ) {
+    return false
+  }
+  if (!isSameTaskFiles(prev.files ?? [], next.files ?? [])) return false
+  if (
+    prev.bittorrent?.state !== next.bittorrent?.state ||
+    prev.bittorrent?.fileSelectionState !== next.bittorrent?.fileSelectionState ||
+    prev.bittorrent?.info?.name !== next.bittorrent?.info?.name ||
+    prev.bittorrent?.error?.message !== next.bittorrent?.error?.message ||
+    prev.bittorrent?.progress !== next.bittorrent?.progress ||
+    prev.bittorrent?.numPeers !== next.bittorrent?.numPeers ||
+    prev.bittorrent?.numSeeds !== next.bittorrent?.numSeeds
+  ) {
+    return false
+  }
+  if (
+    prev.media?.state !== next.media?.state ||
+    prev.media?.progress !== next.media?.progress ||
+    prev.media?.error !== next.media?.error ||
+    prev.media?.completedDuration !== next.media?.completedDuration
+  ) {
+    return false
+  }
+  if (
+    prev.ed2k?.name !== next.ed2k?.name ||
+    prev.ed2k?.peerCount !== next.ed2k?.peerCount ||
+    prev.ed2k?.connectedServerCount !== next.ed2k?.connectedServerCount
+  ) {
+    return false
+  }
+  if (
+    Boolean(prev.remote) !== Boolean(next.remote) ||
+    prev.remote?.online !== next.remote?.online ||
+    prev.remote?.error !== next.remote?.error
+  ) {
+    return false
+  }
+  return true
+}
+
 export interface TaskCounts {
   all: number
   progress: number
@@ -70,16 +154,18 @@ export const useTaskStore = defineStore('task', () => {
   const taskDetailClosing = ref(false)
   const currentTaskGid = ref(EMPTY_STRING)
   const enabledFetchPeers = ref(false)
-  const currentTaskItem = ref<Aria2Task | null>(null)
-  const currentTaskFiles = ref<Aria2File[]>([])
-  const currentTaskPeers = ref<Aria2Peer[]>([])
-  const taskList = ref<Aria2Task[]>([])
+  const currentTaskItem = shallowRef<Aria2Task | null>(null)
+  const currentTaskFiles = shallowRef<Aria2File[]>([])
+  const currentTaskPeers = shallowRef<Aria2Peer[]>([])
+  const taskList = shallowRef<Aria2Task[]>([])
   const removingGids = ref<string[]>([])
   /** Tasks the user picked in the current list for a batch action. */
   const checkedGids = ref<string[]>([])
+  const checkedGidSet = computed(() => new Set(checkedGids.value))
   const selectionMode = computed(() => checkedGids.value.length > 0)
   let checkAnchor = ''
   const resubmittingGids = ref<string[]>([])
+  const resubmittingGidSet = computed(() => new Set(resubmittingGids.value))
   const taskCounts = reactive<TaskCounts>({ all: 0, progress: 0, failed: 0, completed: 0 })
   const isCurrentListEmpty = computed(() => taskList.value.length === 0)
   const taskPagination = reactive({
@@ -95,6 +181,9 @@ export const useTaskStore = defineStore('task', () => {
   let apiReady = false
   let liveSnapshot: Aria2Task[] = []
   let historyRecords: HistoryRecord[] = []
+  let cachedHistoryRecords: HistoryRecord[] | null = null
+  let cachedCompletedAtIndex = new Map<string, string>()
+  let cachedHistoryTasks: Aria2Task[] = []
   let refreshWork: Promise<void> | undefined
   let refreshAgain = false
   let historyWork: Promise<void> | undefined
@@ -213,6 +302,10 @@ export const useTaskStore = defineStore('task', () => {
     const scope = currentTaskTab()
     const waiting: SelectionRequest[] = []
     const available: SelectionRequest[] = []
+    const selectionPromptGids: string[] = []
+    const terminalGids: string[] = []
+    const liveTasks: Aria2Task[] = []
+    const liveGids = new Set<string>()
     for (const task of liveSnapshot) {
       if (isPendingMagnetSelectionTask(task)) {
         waiting.push({ kind: 'bt', gid: task.gid })
@@ -221,48 +314,81 @@ export const useTaskStore = defineStore('task', () => {
         available.push({ kind: 'media', gid: task.gid })
         if (task.media?.state === 'awaiting-selection') waiting.push({ kind: 'media', gid: task.gid })
       }
+      if (task.selectionPrompt) selectionPromptGids.push(task.gid)
+      if (task.status === 'complete' || task.status === 'removed') terminalGids.push(task.gid)
+      if (task.status !== 'removed') {
+        liveTasks.push(task)
+        liveGids.add(task.gid)
+      }
     }
     const selection = useTaskSelectionStore()
-    selection.reconcile(
-      waiting,
-      available,
-      liveSnapshot.filter((task) => task.selectionPrompt).map((task) => task.gid),
-    )
-    selection.forget(
-      liveSnapshot.filter((task) => ['complete', 'removed'].includes(task.status)).map((task) => task.gid),
-    )
-    const removing = new Set(removingGids.value)
-    const tasks = mergeHistoryIntoTasks(
-      liveSnapshot.filter((task) => task.status !== 'removed'),
-      historyRecords,
-    ).filter(
-      (task) => !removing.has(task.gid) && !checkTaskIsEd2kSearch(task) && (isLiveTask(task) || !isMetadataTask(task)),
-    )
+    selection.reconcile(waiting, available, selectionPromptGids)
+    selection.forget(terminalGids)
 
-    Object.assign(taskCounts, {
-      all: tasks.length,
-      progress: tasks.filter(isLiveTask).length,
-      completed: tasks.filter((task) => task.status === 'complete').length,
-      failed: tasks.filter((task) => task.status === 'error').length,
-    })
-    const data = tasks.filter(
-      (task) =>
-        scope === 'all' ||
-        (scope === 'progress' ? isLiveTask(task) : task.status === (scope === 'failed' ? 'error' : 'complete')),
-    )
-    loadAddedAtFromRecords(historyRecords)
+    if (historyRecords !== cachedHistoryRecords) {
+      cachedHistoryRecords = historyRecords
+      loadAddedAtFromRecords(historyRecords)
+      cachedCompletedAtIndex = new Map(historyRecords.map((record) => [record.gid, record.completed_at ?? '']))
+      cachedHistoryTasks = historyRecords.map((record) => markRaw(historyRecordToTask(record)))
+    }
+
+    const removing = new Set(removingGids.value)
+    const tasks: Aria2Task[] = []
+    let progressCount = 0
+    let completedCount = 0
+    let failedCount = 0
+    const collectVisible = (candidates: Aria2Task[], skipLiveGids: boolean) => {
+      for (const task of candidates) {
+        if (skipLiveGids && liveGids.has(task.gid)) continue
+        if (removing.has(task.gid) || checkTaskIsEd2kSearch(task)) continue
+        const live = isLiveTask(task)
+        if (!live && isMetadataTask(task)) continue
+        tasks.push(task)
+        if (live) progressCount++
+        else if (task.status === 'complete') completedCount++
+        else if (task.status === 'error') failedCount++
+      }
+    }
+    collectVisible(liveTasks, false)
+    if (cachedHistoryTasks.length > 0) collectVisible(cachedHistoryTasks, true)
+
+    if (
+      taskCounts.all !== tasks.length ||
+      taskCounts.progress !== progressCount ||
+      taskCounts.completed !== completedCount ||
+      taskCounts.failed !== failedCount
+    ) {
+      Object.assign(taskCounts, {
+        all: tasks.length,
+        progress: progressCount,
+        completed: completedCount,
+        failed: failedCount,
+      })
+    }
+
+    const data =
+      scope === 'all'
+        ? tasks
+        : tasks.filter((task) =>
+            scope === 'progress' ? isLiveTask(task) : task.status === (scope === 'failed' ? 'error' : 'complete'),
+          )
     trackFirstSeen(data)
     const addedAtIndex = buildSortableAddedAtMap(data, historyRecords)
-    const completedAtIndex = new Map(historyRecords.map((record) => [record.gid, record.completed_at ?? '']))
     const { field, direction } = preferenceStore.config.taskSort?.[scope] ?? DEFAULT_TASK_SORT[scope]
     if (field === 'manual') {
       applyManualOrder(data, preferenceStore.config.taskManualOrder[scope], (fresh) => {
         sortTasks(fresh, 'added-at', 'desc', addedAtIndex)
       })
     } else {
-      sortTasks(data, field, direction, addedAtIndex, completedAtIndex)
+      sortTasks(data, field, direction, addedAtIndex, cachedCompletedAtIndex)
     }
-    taskList.value = data
+
+    const prevByGid = new Map(taskList.value.map((task) => [task.gid, task]))
+    taskList.value = data.map((task) => {
+      const prev = prevByGid.get(task.gid)
+      if (prev && isSameTaskSnapshot(prev, task)) return prev
+      return markRaw(task)
+    })
     if (checkedGids.value.length) {
       const present = new Set(data.map((task) => task.gid))
       const kept = checkedGids.value.filter((gid) => present.has(gid))
@@ -472,7 +598,7 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function updateCurrentTaskItem(task: Aria2Task | null) {
-    currentTaskItem.value = task
+    currentTaskItem.value = task ? markRaw(task) : null
     if (task) {
       currentTaskFiles.value = task.files
       currentTaskPeers.value = task.peers || []
@@ -621,7 +747,9 @@ export const useTaskStore = defineStore('task', () => {
     taskList,
     removingGids,
     resubmittingGids,
+    resubmittingGidSet,
     checkedGids,
+    checkedGidSet,
     selectionMode,
     toggleChecked,
     setChecked,

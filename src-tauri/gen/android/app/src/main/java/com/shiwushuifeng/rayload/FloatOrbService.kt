@@ -185,6 +185,9 @@ class FloatOrbService : Service() {
         override fun command(action: String, gids: List<String>): Boolean =
           commandFromOverlay(action, gids)
 
+        override fun commandAction(action: String, payload: String): Boolean =
+          commandActionFromOverlay(action, payload)
+
         override fun openApp(): Boolean = this@FloatOrbService.openApp()
 
         override fun log(message: String) {
@@ -269,6 +272,18 @@ class FloatOrbService : Service() {
       }
       val fallbackActive = tasks.count { it.status == "active" }
       val fallbackWaiting = tasks.count { it.status == "waiting" || it.status == "paused" }
+      val lanPeers = mutableListOf<OrbLanPeer>()
+      json.optJSONArray("lanPeers")?.let { array ->
+        for (index in 0 until array.length()) {
+          val item = array.optJSONObject(index) ?: continue
+          lanPeers += OrbLanPeer(
+            id = item.optString("id"),
+            name = item.optString("name"),
+            downloadSpeed = item.optLong("downloadSpeed", 0L).coerceAtLeast(0L),
+            activeTasks = item.optInt("activeTasks", 0).coerceAtLeast(0),
+          )
+        }
+      }
       OrbStatus(
         visible = json.optBoolean("visible", false),
         active = json.optBoolean("active", false),
@@ -293,6 +308,12 @@ class FloatOrbService : Service() {
         historyTodayBytes = json.optLong("historyTodayBytes", 0L).coerceAtLeast(0L),
         historyTotalBytes = json.optLong("historyTotalBytes", 0L).coerceAtLeast(0L),
         historyTasks = json.optLong("historyTasks", 0L).coerceAtLeast(0L),
+        speedLimitEnabled = json.optBoolean("speedLimitEnabled", false),
+        speedScheduleEnabled = json.optBoolean("speedScheduleEnabled", false),
+        shutdownWhenComplete = json.optBoolean("shutdownWhenComplete", false),
+        downloadLimit = json.optString("downloadLimit", "0").ifBlank { "0" },
+        uploadLimit = json.optString("uploadLimit", "0").ifBlank { "0" },
+        lanPeers = lanPeers,
         tasks = tasks,
         fresh = fresh,
       )
@@ -322,6 +343,12 @@ class FloatOrbService : Service() {
       json.put("historyTodayBytes", 0L)
       json.put("historyTotalBytes", 0L)
       json.put("historyTasks", 0L)
+      json.put("speedLimitEnabled", false)
+      json.put("speedScheduleEnabled", false)
+      json.put("shutdownWhenComplete", false)
+      json.put("downloadLimit", "0")
+      json.put("uploadLimit", "0")
+      json.put("lanPeers", JSONArray())
       json.put("tasks", JSONArray())
       return json.toString()
     }
@@ -339,6 +366,23 @@ class FloatOrbService : Service() {
     json.put("historyTasks", status.historyTasks)
     json.put("activeCount", status.activeCount)
     json.put("waitingCount", status.waitingCount)
+    json.put("speedLimitEnabled", status.speedLimitEnabled)
+    json.put("speedScheduleEnabled", status.speedScheduleEnabled)
+    json.put("shutdownWhenComplete", status.shutdownWhenComplete)
+    json.put("downloadLimit", status.downloadLimit)
+    json.put("uploadLimit", status.uploadLimit)
+    val lanPeers = JSONArray()
+    status.lanPeers.take(5).forEach { peer ->
+      lanPeers.put(
+        JSONObject().apply {
+          put("id", peer.id)
+          put("name", peer.name)
+          put("downloadSpeed", peer.downloadSpeed)
+          put("activeTasks", peer.activeTasks)
+        },
+      )
+    }
+    json.put("lanPeers", lanPeers)
     val tasks = JSONArray()
     status.tasks.take(5).forEach { task ->
       tasks.put(
@@ -369,6 +413,30 @@ class FloatOrbService : Service() {
     return true
   }
 
+  private fun commandActionFromOverlay(action: String, payloadRaw: String): Boolean {
+    val normalized = action.trim().lowercase(Locale.US)
+    val allowedActions = setOf("toggle_limit", "set_limit", "toggle_schedule", "toggle_shutdown", "restart_engine")
+    if (normalized !in allowedActions) return false
+    val extra = JSONObject().put("action", normalized)
+    if (normalized == "set_limit" && payloadRaw.isNotBlank()) {
+      runCatching { JSONObject(payloadRaw) }.getOrNull()?.let { obj ->
+        val dl = obj.optString("downloadLimit", "").trim()
+        val ul = obj.optString("uploadLimit", "").trim()
+        if (dl.isNotEmpty() && LIMIT_VALUE.matches(dl)) extra.put("downloadLimit", dl)
+        if (ul.isNotEmpty() && LIMIT_VALUE.matches(ul)) extra.put("uploadLimit", ul)
+      }
+    }
+    writeCommandJson(extra)
+    return true
+  }
+
+  private data class OrbLanPeer(
+    val id: String,
+    val name: String,
+    val downloadSpeed: Long,
+    val activeTasks: Int,
+  )
+
   private data class OrbTask(
     val gid: String,
     val name: String,
@@ -397,6 +465,12 @@ class FloatOrbService : Service() {
     val historyTodayBytes: Long,
     val historyTotalBytes: Long,
     val historyTasks: Long,
+    val speedLimitEnabled: Boolean,
+    val speedScheduleEnabled: Boolean,
+    val shutdownWhenComplete: Boolean,
+    val downloadLimit: String,
+    val uploadLimit: String,
+    val lanPeers: List<OrbLanPeer>,
     val tasks: List<OrbTask>,
     val fresh: Boolean,
   )
@@ -404,18 +478,24 @@ class FloatOrbService : Service() {
   private data class OrbOptions(
     val showSession: Boolean = true,
     val showCounts: Boolean = true,
+    val showConnectionQuality: Boolean = true,
     val showCurrent: Boolean = true,
     val showHistory: Boolean = true,
     val showTaskList: Boolean = true,
     val showQuickActions: Boolean = true,
     val showLanDevices: Boolean = true,
     val showSpeedLimit: Boolean = true,
+    val showEngineActions: Boolean = true,
   )
 
-  /** Writes a pause/resume request for the Rust pump to drain. */
+  /** Writes a command request for the Rust pump to drain. */
   private fun sendCommand(action: String, gids: List<String> = emptyList()) {
     val json = JSONObject().put("action", action)
     if (gids.isNotEmpty()) json.put("gids", JSONArray(gids))
+    writeCommandJson(json)
+  }
+
+  private fun writeCommandJson(json: JSONObject) {
     val path = File(filesDir, COMMAND_FILE)
     val temporary = File(filesDir, "$COMMAND_FILE.tmp")
     runCatching {
@@ -447,6 +527,7 @@ class FloatOrbService : Service() {
     private const val CLOCK_SKEW_TOLERANCE_MS = 5_000L
     private const val MAX_STALE_POLLS = 15
     private val THEME_COLOR = Regex("^#[0-9A-Fa-f]{6}$")
+    private val LIMIT_VALUE = Regex("^(0|\\d{1,5}[KMGkmg]?)$")
 
     /** True when the user enabled the orb; the system grant is checked separately. */
     fun isEnabled(context: Context): Boolean =
@@ -530,12 +611,14 @@ class FloatOrbService : Service() {
       JSONObject()
         .put("showSession", options.showSession)
         .put("showCounts", options.showCounts)
+        .put("showConnectionQuality", options.showConnectionQuality)
         .put("showCurrent", options.showCurrent)
         .put("showHistory", options.showHistory)
         .put("showTaskList", options.showTaskList)
         .put("showQuickActions", options.showQuickActions)
         .put("showLanDevices", options.showLanDevices)
         .put("showSpeedLimit", options.showSpeedLimit)
+        .put("showEngineActions", options.showEngineActions)
         .toString()
 
     fun setOptions(context: Context, raw: String): Boolean =
@@ -544,12 +627,14 @@ class FloatOrbService : Service() {
         val options = OrbOptions(
           showSession = json.optBoolean("showSession", true),
           showCounts = json.optBoolean("showCounts", true),
+          showConnectionQuality = json.optBoolean("showConnectionQuality", true),
           showCurrent = json.optBoolean("showCurrent", true),
           showHistory = json.optBoolean("showHistory", true),
           showTaskList = json.optBoolean("showTaskList", true),
           showQuickActions = json.optBoolean("showQuickActions", true),
           showLanDevices = json.optBoolean("showLanDevices", true),
           showSpeedLimit = json.optBoolean("showSpeedLimit", true),
+          showEngineActions = json.optBoolean("showEngineActions", true),
         )
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
           .edit()
@@ -567,12 +652,14 @@ class FloatOrbService : Service() {
         OrbOptions(
           showSession = json.optBoolean("showSession", true),
           showCounts = json.optBoolean("showCounts", true),
+          showConnectionQuality = json.optBoolean("showConnectionQuality", true),
           showCurrent = json.optBoolean("showCurrent", true),
           showHistory = json.optBoolean("showHistory", true),
           showTaskList = json.optBoolean("showTaskList", true),
           showQuickActions = json.optBoolean("showQuickActions", true),
           showLanDevices = json.optBoolean("showLanDevices", true),
           showSpeedLimit = json.optBoolean("showSpeedLimit", true),
+          showEngineActions = json.optBoolean("showEngineActions", true),
         )
       }.getOrDefault(OrbOptions())
     }

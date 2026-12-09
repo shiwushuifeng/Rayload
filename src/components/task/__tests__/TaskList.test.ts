@@ -81,6 +81,7 @@ describe('TaskList', () => {
     )
     const wrapper = mount(TaskList, { global: { plugins: [pinia] } })
     await wrapper.vm.$nextTick()
+    await vi.dynamicImportSettled()
     const options = sortableCreateMock.mock.calls[sortableCreateMock.mock.calls.length - 1][1]
     options.onStart?.({} as SortableEvent)
     store.taskList = [{ ...createTask(), completedLength: '75' }]
@@ -230,6 +231,7 @@ describe('TaskList', () => {
     taskStore.taskList = ['a', 'b', 'c', 'd'].map(createTaskWithGid)
     await wrapper.vm.$nextTick()
     await wrapper.vm.$nextTick()
+    await vi.dynamicImportSettled()
 
     const sortableOptions = sortableCreateMock.mock.calls[sortableCreateMock.mock.calls.length - 1]?.[1]
     expect(sortableOptions?.handle).toBeUndefined()
@@ -279,5 +281,24 @@ describe('TaskList', () => {
 
     expect(leaving.classList.contains('task-list-item--collapsing')).toBe(false)
     expect(leaving.style.getPropertyValue('--task-list-card-leave-height')).toBe('')
+  })
+
+  it('virtualizes large lists instead of mounting every task card', async () => {
+    const wrapper = mount(TaskList, {
+      global: {
+        plugins: [pinia],
+      },
+    })
+    const taskStore = useTaskStore()
+    taskStore.taskList = Array.from({ length: 150 }, (_, index) => createTaskWithGid(`gid-${index}`))
+    await wrapper.vm.$nextTick()
+
+    const renderedCount = wrapper.findAll('.full-task-item').length
+    expect(renderedCount).toBeGreaterThan(0)
+    expect(renderedCount).toBeLessThan(40)
+    expect(wrapper.find('.task-list-sentinel').exists()).toBe(false)
+    const innerStyle = wrapper.find('.task-list-inner').attributes('style') ?? ''
+    expect(innerStyle).toContain('padding-bottom')
+    wrapper.unmount()
   })
 })

@@ -3,6 +3,30 @@
 All notable changes to the independent Rayload Android port are documented in
 this file.
 
+## v1.0.5-beta.4 - 2026-12-10
+
+预发布。聚焦前端冷启动与列表渲染性能优化，并将应用内 `Speedometer` 全功能对齐到 Android 应用外悬浮窗，修复边缘滑出与全屏透明层偶发脱节问题。
+
+### Added
+
+- Full `Speedometer` feature parity in the Android floating overlay: online/connection quality 4-bar assessment, online LAN peer stats, collapsible speed-limit presets (`∞`, `500K`, `1M`, `2M`, `5M`, `10M`) and schedule switch, shutdown-on-complete toggle, engine restart action, and active limit badges on the floating capsule.
+- Independent `float-orb-show-connection-quality` and `float-orb-show-engine-actions` switches across Settings, `Speedometer`, Kotlin overlay prefs, and all 27 locales (now 10 unified panel toggles).
+- Cold-start performance marks (`rayload:bootstrap-start`, `rayload:mounted`, `rayload:cold-start`) in `main-app.ts`.
+
+### Changed
+
+- **Frontend runtime & startup optimization**:
+  - Switched `TaskStore.taskList`, `currentTaskItem`, `currentTaskFiles`, and `currentTaskPeers` to `shallowRef` + `markRaw`, cached reconstructed history tasks/indexes across 500ms pump ticks, added single-pass snapshot aggregation with `isSameTaskSnapshot` structural sharing, and exposed `O(1)` `checkedGidSet` / `resubmittingGidSet` lookups.
+  - Optimized `AnimatedNumber` to update Vue state only when the formatted string changes and snap cleanly when hidden.
+  - Lazy-loaded `sortablejs`, added `content-visibility: auto`, and enabled windowed virtual scrolling in `TaskList` when queues exceed 80 items.
+  - Dynamically loaded desktop-only secondary windows (`AddWindow`, `FloatWindow`, `FloatPanel`) in `main-app.ts`, converted startup-hidden dialogs/panels in `MainLayout` to `defineAsyncComponent` with latched/platform gating, removed the monolithic `naive-ui` manualChunk in `vite.config.ts`, and eliminated all Rollup dual-import warnings.
+
+### Fixed
+
+- Enlarged the edge pull-tab touch zone (`36dp × 64dp` with matching `systemGestureExclusionRects`) and added native inward swipe (`≥ 8dp`) + vertical edge drag support for faster slide-out.
+- Preserved active drag state in `overlay.js` when expanding the `100dp` docked speed chip inward so dragging out into the full oval pill no longer breaks mid-gesture.
+- Fixed a full-screen overlay desync where delayed `__rayloadSetCollapsed` / `__rayloadReset` or `onPageFinished` callbacks cleared JS expanded state while Kotlin kept a full-screen window and stretched `.capsule.is-collapsed` to `100%` width.
+
 ## v1.0.5-beta.3 - 2026-12-07
 
 预发布。任务详情页「传输信息」分片网格的渲染路径整体重写，解决万级分片下载时的

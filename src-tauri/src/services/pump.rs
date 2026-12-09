@@ -218,7 +218,12 @@ impl Pump {
         float.sync(app, config.float_window, &stat, &queued);
         super::float_orb::drain_commands(app, aria2, &queued).await;
         super::float_orb::refresh_history(app).await;
-        super::float_orb::publish(app, &stat, &queued);
+        super::float_orb::refresh_lan_peers(app).await;
+        let orb_config = match app.try_state::<RuntimeConfigState>() {
+            Some(state) => state.snapshot().await,
+            None => config.clone(),
+        };
+        super::float_orb::publish(app, &stat, &queued, &orb_config);
         match monitor {
             Some(monitor) => monitor.observe(app, aria2, &queued).await,
             None => *monitor = Some(Monitor::new(&queued)),
