@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "모든 작업 일시 중지 실패",
     "resume-all-task": "모두 재개",
     "delete-all-task": "다운로드 대기열 비우기",
-    "resume-all-task-success": "모든 작업 재개됨",
+    "resume-result": "재개 {resumed} · 건너뜀 {blocked} · 실패 {failed}",
     "resume-all-task-fail": "모든 작업 재개 실패",
     "resume-all-task-confirm": "모든 작업을 재개하시겠습니까?",
     "pause-all-task-confirm": "모든 작업을 일시 중지하시겠습니까?",

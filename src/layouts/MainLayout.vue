@@ -71,7 +71,7 @@ import { markWhatsNewSeen, readWhatsNewSeen } from '@shared/whatsNew'
 import { useTaskStore } from '@/stores/task'
 import { usePreferenceStore } from '@/stores/preference'
 import { useAppMessage } from '@/composables/useAppMessage'
-import { NModal, NButton, NCheckbox, NProgress, useDialog } from 'naive-ui'
+import { NModal, NButton, NCheckbox, NProgress, useDialog, useDialogReactiveList } from 'naive-ui'
 
 import { useAppEvents } from '@/composables/useAppEvents'
 import { useFloatWindowRelaunch } from '@/composables/useFloatWindowRelaunch'
@@ -106,7 +106,19 @@ declare global {
   }
 }
 
+const dialogs = useDialogReactiveList()
+const selectionHost = ref<InstanceType<typeof TaskSelectionHost> | null>(null)
+const addTaskTransition = ref(false)
 function handleAndroidBack(): boolean {
+  const dialog = dialogs.value[dialogs.value.length - 1]
+  if (dialog) {
+    if (!dialog.loading && dialog.closeOnEsc !== false) {
+      dialog.onEsc?.()
+      dialog.destroy()
+    }
+    return true
+  }
+  if (selectionHost.value?.handleBack()) return true
   if (whatsNewVisible.value) {
     whatsNewVisible.value = false
     markWhatsNewSeen(whatsNewVersion.value)
@@ -129,10 +141,6 @@ function handleAndroidBack(): boolean {
     showTrash.value = false
     return true
   }
-  if (taskStore.selectionMode) {
-    taskStore.clearChecked()
-    return true
-  }
   if (appStore.addTaskVisible) {
     appStore.hideAddTaskDialog()
     return true
@@ -143,6 +151,10 @@ function handleAndroidBack(): boolean {
   }
   if (showExitDialog.value) {
     handleExitCancel()
+    return true
+  }
+  if (taskStore.selectionMode) {
+    taskStore.clearChecked()
     return true
   }
   const status = String(route.params.status || 'all')
@@ -271,6 +283,7 @@ watch(
   () => appStore.addTaskVisible,
   (open) => {
     if (open) addTaskMounted.value = true
+    else if (isAndroid.value && addTaskMounted.value) addTaskTransition.value = true
   },
   { immediate: true },
 )
@@ -1160,6 +1173,8 @@ onUnmounted(() => {
       :trap-focus="true"
       :auto-focus="false"
       transform-origin="center"
+      @after-leave="addTaskTransition = false"
+      @after-enter="addTaskTransition = false"
     >
       <div class="mobile-add-task" @click.stop>
         <AddTask
@@ -1171,7 +1186,11 @@ onUnmounted(() => {
       </div>
     </NModal>
     <TaskSelectionHost
+      ref="selectionHost"
       :blocked="
+        appStore.addTaskVisible ||
+        addTaskTransition ||
+        dialogs.length > 0 ||
         taskStore.taskDetailVisible ||
         taskStore.taskDetailClosing ||
         showAbout ||

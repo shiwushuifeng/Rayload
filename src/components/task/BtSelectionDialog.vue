@@ -106,6 +106,7 @@ async function dismiss() {
     if (request === generation) submitting.value = false
   }
 }
+defineExpose({ dismiss })
 </script>
 
 <template>

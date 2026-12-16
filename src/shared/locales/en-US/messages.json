@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Failed to pause all tasks",
     "resume-all-task": "Resume All",
     "delete-all-task": "Clear Download Queue",
-    "resume-all-task-success": "All tasks resumed",
+    "resume-result": "Resumed {resumed} · Skipped {blocked} · Failed {failed}",
     "resume-all-task-fail": "Failed to resume all tasks",
     "resume-all-task-confirm": "Resume all tasks?",
     "pause-all-task-confirm": "Pause all tasks?",

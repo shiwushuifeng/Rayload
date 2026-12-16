@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "暂停所有任务失败",
     "resume-all-task": "全部恢复",
     "delete-all-task": "清空下载队列",
-    "resume-all-task-success": "已恢复所有任务",
+    "resume-result": "已恢复 {resumed} · 已跳过 {blocked} · 失败 {failed}",
     "resume-all-task-fail": "恢复所有任务失败",
     "resume-all-task-confirm": "确定恢复所有任务？",
     "pause-all-task-confirm": "确定暂停所有任务？",

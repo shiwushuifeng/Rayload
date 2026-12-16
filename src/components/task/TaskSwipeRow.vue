@@ -264,16 +264,9 @@ function finishGesture(): void {
   }, 560)
 }
 
-/**
- * An interrupted gesture that already passed the threshold still counts: the
- * scroller or the drag library taking over must not swallow the user's intent.
- */
-function interruptGesture(): void {
-  if (!dragging.value) {
-    resetGesture()
-    return
-  }
-  finishGesture()
+function interruptGesture() {
+  if (dragging.value) suppressClickUntil.value = Date.now() + 480
+  resetGesture()
 }
 
 function onTouchStart(event: TouchEvent) {

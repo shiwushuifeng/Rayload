@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Nie udało się wstrzymać wszystkich zadań",
     "resume-all-task": "Wznów wszystko",
     "delete-all-task": "Wyczyść kolejkę pobierania",
-    "resume-all-task-success": "Wszystkie zadania wznowione",
+    "resume-result": "Wznowiono {resumed} · Pominięto {blocked} · Niepowodzenia {failed}",
     "resume-all-task-fail": "Nie udało się wznowić wszystkich zadań",
     "resume-all-task-confirm": "Wznowić wszystkie zadania?",
     "pause-all-task-confirm": "Wstrzymać wszystkie zadania?",

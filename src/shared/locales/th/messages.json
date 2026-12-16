@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "หยุดทุกงานชั่วคราวไม่ได้",
     "resume-all-task": "ดำเนินการทั้งหมดต่อ",
     "delete-all-task": "ล้างคิวดาวน์โหลด",
-    "resume-all-task-success": "ดำเนินการทุกงานต่อแล้ว",
+    "resume-result": "ดำเนินการต่อ {resumed} · ข้าม {blocked} · ล้มเหลว {failed}",
     "resume-all-task-fail": "ไม่สามารถดำเนินการทุกงานต่อได้",
     "resume-all-task-confirm": "ดำเนินการทั้งหมดต่อ?",
     "pause-all-task-confirm": "หยุดทั้งหมดชั่วคราว?",

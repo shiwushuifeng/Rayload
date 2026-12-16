@@ -99,6 +99,16 @@ function setup(blocked = false, preopened = false) {
 }
 
 describe('shared task selection dialog', () => {
+  it('routes Back through the active dialog and consumes it until leave completes', async () => {
+    const { wrapper, selection } = setup()
+    await flushPromises()
+    expect(wrapper.vm.handleBack()).toBe(true)
+    expect(selection.phase).toBe('closing')
+    expect(wrapper.vm.handleBack()).toBe(true)
+    expect(selection.queue).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.resetAllMocks()

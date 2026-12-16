@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Không thể tạm dừng tất cả",
     "resume-all-task": "Tiếp tục tất cả",
     "delete-all-task": "Xóa hàng đợi tải xuống",
-    "resume-all-task-success": "Đã tiếp tục tất cả tác vụ",
+    "resume-result": "Đã tiếp tục {resumed} · Đã bỏ qua {blocked} · Thất bại {failed}",
     "resume-all-task-fail": "Không thể tiếp tục tất cả",
     "resume-all-task-confirm": "Tiếp tục tất cả tác vụ?",
     "pause-all-task-confirm": "Tạm dừng tất cả tác vụ?",

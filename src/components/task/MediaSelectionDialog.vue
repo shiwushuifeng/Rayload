@@ -110,6 +110,7 @@ function dismiss() {
 onBeforeUnmount(() => {
   generation++
 })
+defineExpose({ dismiss })
 </script>
 
 <template>

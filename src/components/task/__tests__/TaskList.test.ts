@@ -283,6 +283,33 @@ describe('TaskList', () => {
     expect(leaving.style.getPropertyValue('--task-list-card-leave-height')).toBe('')
   })
 
+  it('keeps the virtual window during drag and saves the full ID order', async () => {
+    const wrapper = mount(TaskList, { global: { plugins: [pinia] } })
+    const store = useTaskStore()
+    const save = vi.spyOn(store, 'saveVisibleTaskOrder').mockResolvedValue(undefined)
+    const ids = Array.from({ length: 150 }, (_, i) => String(i))
+    store.setTaskPageSize(2)
+    store.taskList = ids.map(createTaskWithGid)
+    await wrapper.vm.$nextTick()
+    await vi.dynamicImportSettled()
+    const options = sortableCreateMock.mock.calls[sortableCreateMock.mock.calls.length - 1][1]
+    const inner = wrapper.get('.task-list-inner').element
+    const scroller = inner.parentElement!
+    scroller.scrollTop = 108 * 132
+    vi.spyOn(inner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -scroller.scrollTop, 360, 150 * 132))
+    scroller.dispatchEvent(new Event('scroll'))
+    await vi.waitFor(() => expect(inner.getAttribute('style')).toContain('13200px'))
+    const count = wrapper.findAll('.full-task-item').length
+    options.onStart?.({} as SortableEvent)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.full-task-item')).toHaveLength(count)
+    options.onUpdate?.({ oldIndex: 5, newIndex: 6 } as SortableEvent)
+    await options.onEnd?.({} as SortableEvent)
+    ids.splice(105, 2, '106', '105')
+    expect(save).toHaveBeenCalledWith(ids)
+    wrapper.unmount()
+  })
+
   it('virtualizes large lists instead of mounting every task card', async () => {
     const wrapper = mount(TaskList, {
       global: {

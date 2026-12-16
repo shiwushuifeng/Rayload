@@ -310,6 +310,7 @@ async function saveRename(): Promise<void> {
   }
 }
 
+let disposed = false
 onMounted(async () => {
   refreshLocalNetworkStatus()
   if (localNetworkStatus.value === 'denied' && !localNetworkRequested) {
@@ -321,9 +322,12 @@ onMounted(async () => {
   void lan.refreshDevices()
   lan.startStatusPolling()
   // The other side removed us: drop its card without waiting for a reload.
-  unlistenUnpaired = await listen<string>('lan:unpaired', () => void lan.refreshDevices())
+  const dispose = await listen<string>('lan:unpaired', () => void lan.refreshDevices())
+  if (disposed) dispose()
+  else unlistenUnpaired = dispose
 })
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('rayload-permission-state-changed', handlePermissionStateChanged)
   unlistenUnpaired?.()
   unlistenUnpaired = null

@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "すべてのタスクの一時停止に失敗しました",
     "resume-all-task": "すべて再開",
     "delete-all-task": "ダウンロードキューを空にする",
-    "resume-all-task-success": "すべてのタスクを再開しました",
+    "resume-result": "再開 {resumed} · スキップ {blocked} · 失敗 {failed}",
     "resume-all-task-fail": "すべてのタスクの再開に失敗しました",
     "resume-all-task-confirm": "すべてのタスクを再開しますか？",
     "pause-all-task-confirm": "すべてのタスクを一時停止しますか？",

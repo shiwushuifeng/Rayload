@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Error en pausar totes les tasques",
     "resume-all-task": "Reprendre tot",
     "delete-all-task": "Buida la cua de baixades",
-    "resume-all-task-success": "Totes les tasques represes",
+    "resume-result": "Represes {resumed} · Omeses {blocked} · Fallides {failed}",
     "resume-all-task-fail": "Error en reprendre totes les tasques",
     "resume-all-task-confirm": "Reprendre totes les tasques?",
     "pause-all-task-confirm": "Pausar totes les tasques?",

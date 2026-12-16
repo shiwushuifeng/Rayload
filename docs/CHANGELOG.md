@@ -3,6 +3,26 @@
 All notable changes to the independent Rayload Android port are documented in
 this file.
 
+## v1.0.5-beta.5 - 2026-12-16
+
+预发布。修复手势取消、Android 返回键、虚拟列表拖拽和跨弹窗并发交互中的边界问题，并统一继续任务的反馈。
+
+### Added
+
+- Added the `task.resume-result` locale key across all 27 locales to report resumed, skipped (awaiting selection) and failed task counts.
+
+### Changed
+
+- Remote task deletion from the task card now opens a confirmation dialog before the task is removed.
+- Drag reordering in a virtualized task list freezes the visible window and resolves moves by stable GID against the full task order; drag is disabled while batch selection is active.
+
+### Fixed
+
+- An interrupted swipe (`touchcancel`) now cancels the gesture and suppresses the follow-up click instead of deleting a remote task or toggling pause/resume.
+- Android Back now dismisses the topmost confirmation dialog or BT/media selection dialog first, keeps overlays above batch selection, and only then clears selection or handles navigation.
+- Resume-all, batch resume, `Speedometer` and tray-menu resume now share `showResumeResult`, so a blocked-only or failed run no longer reports success, and engine query failures surface as errors instead of empty queues.
+- The automatic BT/media selection host now stays queued while Add Task is open or leaving, and the LAN `lan:unpaired` listener is disposed when the view unmounts during registration.
+
 ## v1.0.5-beta.4 - 2026-12-10
 
 预发布。聚焦前端冷启动与列表渲染性能优化，并将应用内 `Speedometer` 全功能对齐到 Android 应用外悬浮窗，修复边缘滑出与全屏透明层偶发脱节问题。

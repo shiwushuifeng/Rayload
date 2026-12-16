@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Échec de la suspension",
     "resume-all-task": "Tout reprendre",
     "delete-all-task": "Vider la file de téléchargements",
-    "resume-all-task-success": "Toutes les tâches reprises",
+    "resume-result": "Reprises {resumed} · Ignorées {blocked} · Échecs {failed}",
     "resume-all-task-fail": "Échec de la reprise",
     "resume-all-task-confirm": "Reprendre toutes les tâches ?",
     "pause-all-task-confirm": "Suspendre toutes les tâches ?",

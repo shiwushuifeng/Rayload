@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Pauzeren van alle taken mislukt",
     "resume-all-task": "Alles hervatten",
     "delete-all-task": "Downloadwachtrij legen",
-    "resume-all-task-success": "Alle taken hervat",
+    "resume-result": "Hervat {resumed} · Overgeslagen {blocked} · Mislukt {failed}",
     "resume-all-task-fail": "Hervatten van alle taken mislukt",
     "resume-all-task-confirm": "Alle taken hervatten?",
     "pause-all-task-confirm": "Alle taken pauzeren?",

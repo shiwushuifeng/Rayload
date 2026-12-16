@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Kunne ikke pause alle oppgaver",
     "resume-all-task": "Gjenoppta alle",
     "delete-all-task": "Tøm nedlastingskø",
-    "resume-all-task-success": "Alle oppgaver gjenopptatt",
+    "resume-result": "Gjenopptatt {resumed} · Hoppet over {blocked} · Mislyktes {failed}",
     "resume-all-task-fail": "Kunne ikke gjenoppta alle oppgaver",
     "resume-all-task-confirm": "Gjenoppta alle oppgaver?",
     "pause-all-task-confirm": "Pause alle oppgaver?",

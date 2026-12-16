@@ -498,12 +498,12 @@ describe('hasActiveTasks', () => {
     expect(await ops.hasActiveTasks()).toBe(false)
   })
 
-  it('returns false on API error', async () => {
+  it('propagates API errors', async () => {
     const api = createMockApi()
     ;(api.fetchTaskList as Mock).mockRejectedValueOnce(new Error('connection'))
     const deps = createDeps(api)
     const ops = createTaskOperations(deps)
-    expect(await ops.hasActiveTasks()).toBe(false)
+    await expect(ops.hasActiveTasks()).rejects.toThrow()
   })
 
   it('returns false when task list is empty', async () => {
@@ -532,12 +532,12 @@ describe('hasPausedTasks', () => {
     expect(await ops.hasPausedTasks()).toBe(false)
   })
 
-  it('returns false on API error', async () => {
+  it('propagates API errors', async () => {
     const api = createMockApi()
     ;(api.fetchTaskList as Mock).mockRejectedValueOnce(new Error('err'))
     const deps = createDeps(api)
     const ops = createTaskOperations(deps)
-    expect(await ops.hasPausedTasks()).toBe(false)
+    await expect(ops.hasPausedTasks()).rejects.toThrow()
   })
 })
 
@@ -552,4 +552,19 @@ describe('media selection', () => {
     expect(api.resumeTask).not.toHaveBeenCalled()
     expect(api.addUri).not.toHaveBeenCalled()
   })
+})
+
+it('separates actual resumes, pending selections and errors', async () => {
+  const api = createMockApi()
+  const requestMediaSelection = vi.fn()
+  const ops = createTaskOperations({ ...createDeps(api), requestMediaSelection })
+  vi.mocked(api.resumeTask).mockRejectedValueOnce(new Error('offline'))
+  const paused = { status: TASK_STATUS.PAUSED }
+  const result = await ops.resumeTasks([
+    makeTask({ ...paused, gid: 'a', media: { state: 'awaiting-selection' } }),
+    makeTask({ ...paused, gid: 'b' }),
+    makeTask({ ...paused, gid: 'c' }),
+  ])
+  expect(requestMediaSelection).toHaveBeenCalledTimes(1)
+  expect(result).toEqual({ resumed: 1, blocked: 1, failed: 1 })
 })

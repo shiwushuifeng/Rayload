@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "توقف همه وظایف ناموفق بود",
     "resume-all-task": "ادامه همه",
     "delete-all-task": "پاک کردن صف دانلود",
-    "resume-all-task-success": "همه وظایف ادامه یافتند",
+    "resume-result": "ازسرگرفته‌شده {resumed} · ردشده {blocked} · ناموفق {failed}",
     "resume-all-task-fail": "ادامه همه وظایف ناموفق بود",
     "resume-all-task-confirm": "همه وظایف ادامه یابند؟",
     "pause-all-task-confirm": "همه وظایف متوقف شوند؟",

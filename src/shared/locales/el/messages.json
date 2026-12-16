@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Αποτυχία παύσης όλων",
     "resume-all-task": "Συνέχιση όλων",
     "delete-all-task": "Εκκαθάριση ουράς λήψεων",
-    "resume-all-task-success": "Όλες οι εργασίες συνεχίστηκαν",
+    "resume-result": "Συνέχισαν {resumed} · Παραλείφθηκαν {blocked} · Απέτυχαν {failed}",
     "resume-all-task-fail": "Αποτυχία συνέχισης όλων",
     "resume-all-task-confirm": "Συνέχιση όλων των εργασιών;",
     "pause-all-task-confirm": "Παύση όλων των εργασιών;",

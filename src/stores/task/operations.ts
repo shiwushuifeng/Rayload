@@ -116,17 +116,25 @@ export function createTaskOperations(deps: TaskOperationsDeps) {
   }
 
   /** Resumes the paused tasks among `tasks`; a task awaiting file selection asks for it. */
-  async function resumeTasks(tasks: Aria2Task[]): Promise<number> {
+  async function resumeTasks(tasks: Aria2Task[]) {
     const paused = tasks.filter((task) => task.status === TASK_STATUS.PAUSED)
     let failed = 0
+    let resumed = 0
     try {
       for (const task of paused) {
         if (task.media?.state === 'awaiting-selection') deps.requestMediaSelection?.(task)
         else if (isAwaitingBtFileSelection(task)) deps.requestMagnetSelection?.(task.gid)
-        else await api.resumeTask({ gid: task.gid }).catch(() => failed++)
+        else {
+          try {
+            await api.resumeTask({ gid: task.gid })
+            resumed++
+          } catch {
+            failed++
+          }
+        }
       }
-      logger.info('TaskOps.resumeTasks', `resumed=${paused.length - failed} failed=${failed}`)
-      return failed
+      logger.info('TaskOps.resumeTasks', `resumed=${resumed} failed=${failed}`)
+      return { resumed, failed, blocked: paused.length - resumed - failed }
     } finally {
       await fetchList()
     }
@@ -192,7 +200,7 @@ export function createTaskOperations(deps: TaskOperationsDeps) {
       return tasks.some((t) => t.status === TASK_STATUS.ACTIVE || t.status === TASK_STATUS.WAITING)
     } catch (e) {
       logger.debug('TaskOps.hasActiveTasks', `fetchTaskList failed: ${e}`)
-      return false
+      throw e
     }
   }
 
@@ -202,7 +210,7 @@ export function createTaskOperations(deps: TaskOperationsDeps) {
       return tasks.some((t) => t.status === TASK_STATUS.PAUSED)
     } catch (e) {
       logger.debug('TaskOps.hasPausedTasks', `fetchTaskList failed: ${e}`)
-      return false
+      throw e
     }
   }
 

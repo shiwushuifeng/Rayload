@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Falha ao pausar todas as tarefas",
     "resume-all-task": "Retomar tudo",
     "delete-all-task": "Limpar fila de downloads",
-    "resume-all-task-success": "Todas as tarefas retomadas",
+    "resume-result": "Retomadas {resumed} · Ignoradas {blocked} · Falhas {failed}",
     "resume-all-task-fail": "Falha ao retomar todas as tarefas",
     "resume-all-task-confirm": "Retomar todas as tarefas?",
     "pause-all-task-confirm": "Pausar todas as tarefas?",

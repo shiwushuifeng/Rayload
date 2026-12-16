@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Gagal menjeda semua tugas",
     "resume-all-task": "Lanjutkan semua",
     "delete-all-task": "Kosongkan antrean unduhan",
-    "resume-all-task-success": "Semua tugas dilanjutkan",
+    "resume-result": "Dilanjutkan {resumed} · Dilewati {blocked} · Gagal {failed}",
     "resume-all-task-fail": "Gagal melanjutkan semua tugas",
     "resume-all-task-confirm": "Lanjutkan semua tugas?",
     "pause-all-task-confirm": "Jeda semua tugas?",

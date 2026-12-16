@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "暫停所有任務失敗",
     "resume-all-task": "全部恢復",
     "delete-all-task": "清空下載佇列",
-    "resume-all-task-success": "已恢復所有任務",
+    "resume-result": "已恢復 {resumed} · 已略過 {blocked} · 失敗 {failed}",
     "resume-all-task-fail": "恢復所有任務失敗",
     "resume-all-task-confirm": "確定恢復所有任務？",
     "pause-all-task-confirm": "確定暫停所有任務？",

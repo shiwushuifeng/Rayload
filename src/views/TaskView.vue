@@ -1,5 +1,7 @@
 <script setup lang="ts">
 /** @fileoverview Task list view, task actions, and batch selection controls. */
+import { getTaskName } from '@shared/utils'
+import { showResumeResult } from '@shared/utils/resumeResult'
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTaskStore } from '@/stores/task'
@@ -95,10 +97,9 @@ async function batchResumeSelected() {
   if (!requireEngine() || !canResumeSelected.value) return
   triggerHaptic()
   try {
-    const failed = await taskStore.resumeTasks(selectedTasks.value)
-    if (failed > 0) message.warning(t('task.resume-all-task-fail'))
-    else message.success(t('task.resume-all-task-success'))
-    taskStore.clearChecked()
+    const result = await taskStore.resumeTasks(selectedTasks.value)
+    showResumeResult(result, t, message)
+    if (!result.failed) taskStore.clearChecked()
   } catch (error) {
     logger.warn('TaskView.batchResume', getErrorMessage(error))
     message.error(t('task.resume-all-task-fail'))
@@ -294,7 +295,13 @@ function deleteTask(task: Aria2Task): void {
     message.warning(t('task.remote-removed-offline'))
     return
   }
-  void remoteAction(task, 'remove')
+  dialog.warning({
+    title: t('task.delete-task'),
+    content: t('task.remote-badge', { name: task.remote.deviceName }) + ' · ' + getTaskName(task),
+    positiveText: t('app.yes'),
+    negativeText: t('app.no'),
+    onPositiveClick: () => remoteAction(task, 'remove'),
+  })
 }
 </script>
 

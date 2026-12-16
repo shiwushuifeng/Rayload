@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "सभी tasks pause नहीं हुए",
     "resume-all-task": "सब Resume करें",
     "delete-all-task": "Download Queue साफ करें",
-    "resume-all-task-success": "सभी tasks resume हुए",
+    "resume-result": "फिर शुरू {resumed} · छोड़े गए {blocked} · विफल {failed}",
     "resume-all-task-fail": "सभी tasks resume नहीं हुए",
     "resume-all-task-confirm": "सभी tasks resume करें?",
     "pause-all-task-confirm": "सभी tasks pause करें?",

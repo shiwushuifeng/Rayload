@@ -5,6 +5,7 @@
  * Contains handlers for: menu-event, tray-menu-action, deep-link-open,
  * single-instance-triggered, port changes, and drag-drop.
  */
+import { showResumeResult } from '@shared/utils/resumeResult'
 import { useTaskSelectionStore } from '@/stores/taskSelection'
 import { listen } from '@tauri-apps/api/event'
 import { updateTaskFileStates, type TaskFileState } from '@/composables/useTaskFileMissing'
@@ -66,7 +67,7 @@ interface AppEventsDeps {
   taskStore: {
     hasPausedTasks: () => Promise<boolean>
     hasActiveTasks: () => Promise<boolean>
-    resumeAllTask: () => Promise<unknown>
+    resumeAllTask: () => Promise<{ resumed: number; blocked: number }>
     pauseAllTask: () => Promise<unknown>
     fetchList: () => Promise<unknown>
   }
@@ -297,11 +298,17 @@ export function useAppEvents(deps: AppEventsDeps): AppEventsReturn {
         })
         break
       case 'resume-all':
-        if (!(await taskStore.hasPausedTasks())) break
-        taskStore.resumeAllTask().catch((e) => logger.error('TrayMenu', e))
+        if (!(await hasEligibleTasks(true))) break
+        taskStore
+          .resumeAllTask()
+          .then((result) => showResumeResult(result, t, message))
+          .catch((e) => {
+            logger.error('TrayMenu', e)
+            message.error(t('task.resume-all-task-fail'))
+          })
         break
       case 'pause-all':
-        if (!(await taskStore.hasActiveTasks())) break
+        if (!(await hasEligibleTasks(false))) break
         taskStore.pauseAllTask().catch((e) => logger.error('TrayMenu', e))
         break
       case 'release-notes':
@@ -310,6 +317,22 @@ export function useAppEvents(deps: AppEventsDeps): AppEventsReturn {
       case 'report-issue':
         openUrl('https://github.com/shiwushuifeng/Rayload/issues').catch((e) => logger.error('TrayMenu', e))
         break
+    }
+  }
+
+  async function hasEligibleTasks(resume: boolean, reportEmpty = false) {
+    if (!isEngineReady()) {
+      message.warning(t('app.engine-not-ready'))
+      return false
+    }
+    try {
+      const found = resume ? await taskStore.hasPausedTasks() : await taskStore.hasActiveTasks()
+      if (!found && reportEmpty) message.info(resume ? t('task.no-paused-tasks') : t('task.no-active-tasks'))
+      return found
+    } catch (error) {
+      logger.warn('TrayMenu.query', String(error))
+      message.error(resume ? t('task.resume-all-task-fail') : t('task.pause-all-task-fail'))
+      return false
     }
   }
 
@@ -326,13 +349,7 @@ export function useAppEvents(deps: AppEventsDeps): AppEventsReturn {
         break
       case 'resume-all':
         await surfaceMainWindow()
-        if (!(await taskStore.hasPausedTasks())) {
-          message.info(t('task.no-paused-tasks'))
-          break
-        }
-        if (!isEngineReady()) {
-          message.warning(t('app.engine-not-ready'))
-        } else {
+        if (await hasEligibleTasks(true, true)) {
           navDialog.warning({
             title: t('task.resume-all-task'),
             content: t('task.resume-all-task-confirm') || 'Resume all tasks?',
@@ -341,7 +358,7 @@ export function useAppEvents(deps: AppEventsDeps): AppEventsReturn {
             onPositiveClick: () => {
               taskStore
                 .resumeAllTask()
-                .then(() => message.success(t('task.resume-all-task-success')))
+                .then((result) => showResumeResult(result, t, message))
                 .catch(() => message.error(t('task.resume-all-task-fail')))
             },
           })
@@ -349,14 +366,7 @@ export function useAppEvents(deps: AppEventsDeps): AppEventsReturn {
         break
       case 'pause-all': {
         await surfaceMainWindow()
-        if (!(await taskStore.hasActiveTasks())) {
-          message.info(t('task.no-active-tasks'))
-          break
-        }
-        if (!isEngineReady()) {
-          message.warning(t('app.engine-not-ready'))
-          break
-        }
+        if (!(await hasEligibleTasks(false, true))) break
         const d = navDialog.warning({
           title: t('task.pause-all-task'),
           content: t('task.pause-all-task-confirm') || 'Pause all tasks?',

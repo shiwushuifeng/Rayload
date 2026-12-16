@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "فشل إيقاف جميع المهام مؤقتًا",
     "resume-all-task": "استئناف الكل",
     "delete-all-task": "مسح قائمة التنزيل",
-    "resume-all-task-success": "تم استئناف جميع المهام",
+    "resume-result": "استُؤنف {resumed} · تم التخطي {blocked} · فشل {failed}",
     "resume-all-task-fail": "فشل استئناف جميع المهام",
     "resume-all-task-confirm": "استئناف جميع المهام؟",
     "pause-all-task-confirm": "إيقاف جميع المهام مؤقتًا؟",

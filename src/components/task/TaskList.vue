@@ -61,6 +61,8 @@ const taskList = computed(() => {
 })
 const listRef = ref<ListRefTarget>(null)
 const sorting = ref(false)
+const frozenRange = ref<{ start: number; end: number; topPadding: number; bottomPadding: number } | null>(null)
+let draggedIds: string[] = []
 const containerTransitioning = ref(false)
 let lastFloatingRect: DOMRect | null = null
 let floatingRectFrame = 0
@@ -83,10 +85,13 @@ const VIRTUAL_OVERSCAN = 8
 const scrollTop = ref(0)
 const viewportHeight = ref(800)
 const estimatedRowHeight = computed(() => (isCompactCard.value ? 76 : 132))
-const isVirtualized = computed(
-  () => !sorting.value && currentSortField.value !== 'manual' && taskList.value.length > VIRTUAL_THRESHOLD,
+const isVirtualized = computed(() =>
+  sorting.value
+    ? frozenRange.value !== null
+    : currentSortField.value !== 'manual' && taskList.value.length > VIRTUAL_THRESHOLD,
 )
 const virtualRange = computed(() => {
+  if (sorting.value && frozenRange.value) return frozenRange.value
   const total = taskList.value.length
   if (!isVirtualized.value || total === 0) {
     return { start: 0, end: Math.min(total, renderLimit.value), topPadding: 0, bottomPadding: 0 }
@@ -121,16 +126,9 @@ const localTaskList = computed(() => {
   }
   return taskList.value.slice(0, renderLimit.value)
 })
-const visibleTaskList = computed<Aria2Task[]>({
-  get: () => {
-    const showRemote = !isVirtualized.value || virtualRange.value.end >= taskList.value.length
-    return showRemote ? [...localTaskList.value, ...props.remoteTasks] : localTaskList.value
-  },
-  set(nextPageList) {
-    const local = nextPageList.filter((task) => !task.remote)
-    const moved = new Set(local.map((task) => task.gid))
-    dragOrder.value = [...local, ...taskList.value.filter((task) => !moved.has(task.gid))].map((task) => task.gid)
-  },
+const visibleTaskList = computed(() => {
+  const showRemote = !isVirtualized.value || virtualRange.value.end >= taskList.value.length
+  return showRemote ? [...localTaskList.value, ...props.remoteTasks] : localTaskList.value
 })
 const hasMoreTasks = computed(() => !isVirtualized.value && renderLimit.value < taskList.value.length)
 const sentinelRef = ref<HTMLElement | null>(null)
@@ -363,21 +361,27 @@ const sortableOptions: SortableOptions = {
   fallbackTolerance: 3,
   preventOnFilter: false,
   onStart: () => {
+    frozenRange.value = isVirtualized.value ? virtualRange.value : null
+    draggedIds = visibleTaskList.value.map((task) => task.gid)
     dragOrder.value = taskStore.taskList.map((task) => task.gid)
     sorting.value = true
     if (!reduceMotion.value) startFloatingRectTracking()
   },
   onUpdate: (event) => {
     if (event.oldIndex === undefined || event.newIndex === undefined || event.oldIndex === event.newIndex) return
-    const nextPageList = [...visibleTaskList.value]
-    const [task] = nextPageList.splice(event.oldIndex, 1)
-    if (!task) return
-    nextPageList.splice(event.newIndex, 0, task)
-    visibleTaskList.value = nextPageList
+    const order = dragOrder.value
+    if (!order) return
+    const from = order.indexOf(draggedIds[event.oldIndex])
+    const to = order.indexOf(draggedIds[event.newIndex])
+    if (from < 0 || to < 0) return
+    const [moved] = order.splice(from, 1)
+    order.splice(to, 0, moved)
   },
   onEnd: async (event) => {
     if (!sorting.value) return
-    const gids = visibleTaskList.value.map((task) => task.gid)
+    const gids = (frozenRange.value ? taskList.value : localTaskList.value).map((task) => task.gid)
+    frozenRange.value = null
+    draggedIds = []
     sorting.value = false
     dragOrder.value = null
     stopFloatingRectTracking()
@@ -432,7 +436,7 @@ async function mountSortable() {
   try {
     const SortableCtor = await loadSortable()
     if (isUnmounted || token !== sortableMountToken || resolveListElement() !== element) return
-    sortable = SortableCtor.create(element, sortableOptions)
+    sortable = SortableCtor.create(element, { ...sortableOptions, disabled: taskStore.selectionMode })
   } catch (error) {
     logger.warn('TaskList.loadSortable', error)
   }

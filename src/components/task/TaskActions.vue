@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** @fileoverview Native-backed task toolbar actions and confirmations. */
+import { showResumeResult, type ResumeResult } from '@shared/utils/resumeResult'
 import { ref, computed, h, nextTick, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -187,7 +188,7 @@ function resumeAll() {
       await lockDialog(d)
       try {
         const result = await taskStore.resumeAllTask()
-        if (result.resumed > 0) message.success(t('task.resume-all-task-success'))
+        showResumeResult(result, t, message)
       } catch (error) {
         logger.warn('TaskActions.resumeAll', getErrorMessage(error))
         message.error(t('task.resume-all-task-fail'))
@@ -382,14 +383,15 @@ const checkedTasks = computed(() => {
   return taskStore.taskList.filter((task) => checked.has(task.gid))
 })
 
-async function runOnChecked(action: (tasks: Aria2Task[]) => Promise<number>, failKey: I18nKey) {
+async function runOnChecked(action: (tasks: Aria2Task[]) => Promise<number | ResumeResult>, failKey: I18nKey) {
   if (!isEngineReady()) {
     message.warning(t('app.engine-not-ready'))
     return
   }
   try {
-    const failed = await action(checkedTasks.value)
-    if (failed > 0) message.warning(t(failKey))
+    const result = await action(checkedTasks.value)
+    if (typeof result !== 'number') showResumeResult(result, t, message)
+    else if (result > 0) message.warning(t(failKey))
   } catch (error) {
     logger.warn('TaskActions.checked', getErrorMessage(error))
     message.error(t(failKey))

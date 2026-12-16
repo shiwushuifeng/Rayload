@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Не вдалося призупинити всі завдання",
     "resume-all-task": "Відновити все",
     "delete-all-task": "Очистити чергу завантажень",
-    "resume-all-task-success": "Усі завдання відновлено",
+    "resume-result": "Відновлено {resumed} · Пропущено {blocked} · Помилок {failed}",
     "resume-all-task-fail": "Не вдалося відновити всі завдання",
     "resume-all-task-confirm": "Відновити всі завдання?",
     "pause-all-task-confirm": "Призупинити всі завдання?",

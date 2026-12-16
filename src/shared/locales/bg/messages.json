@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Неуспешна пауза на всички задачи",
     "resume-all-task": "Продължи всички",
     "delete-all-task": "Изчисти опашката за изтегляне",
-    "resume-all-task-success": "Всички задачи продължават",
+    "resume-result": "Възобновени {resumed} · Пропуснати {blocked} · Неуспешни {failed}",
     "resume-all-task-fail": "Неуспешно продължаване на всички задачи",
     "resume-all-task-confirm": "Продължи всички задачи?",
     "pause-all-task-confirm": "Пауза на всички задачи?",

@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Error al pausar todas las tareas",
     "resume-all-task": "Reanudar todo",
     "delete-all-task": "Vaciar cola de descargas",
-    "resume-all-task-success": "Todas las tareas reanudadas",
+    "resume-result": "Reanudadas {resumed} · Omitidas {blocked} · Fallidas {failed}",
     "resume-all-task-fail": "Error al reanudar todas las tareas",
     "resume-all-task-confirm": "¿Reanudar todas las tareas?",
     "pause-all-task-confirm": "¿Pausar todas las tareas?",

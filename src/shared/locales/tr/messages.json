@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Tüm görevler duraklatılamadı",
     "resume-all-task": "Tümünü devam ettir",
     "delete-all-task": "İndirme kuyruğunu temizle",
-    "resume-all-task-success": "Tüm görevler devam ediyor",
+    "resume-result": "Sürdürülen {resumed} · Atlanan {blocked} · Başarısız {failed}",
     "resume-all-task-fail": "Tüm görevler devam ettirilemedi",
     "resume-all-task-confirm": "Tüm görevlere devam edilsin mi?",
     "pause-all-task-confirm": "Tüm görevler duraklatılsın mı?",

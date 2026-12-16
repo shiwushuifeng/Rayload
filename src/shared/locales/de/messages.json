@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Pausieren aller Aufgaben fehlgeschlagen",
     "resume-all-task": "Alle fortsetzen",
     "delete-all-task": "Download-Warteschlange leeren",
-    "resume-all-task-success": "Alle Aufgaben fortgesetzt",
+    "resume-result": "Fortgesetzt {resumed} · Übersprungen {blocked} · Fehlgeschlagen {failed}",
     "resume-all-task-fail": "Fortsetzen aller Aufgaben fehlgeschlagen",
     "resume-all-task-confirm": "Alle Aufgaben fortsetzen?",
     "pause-all-task-confirm": "Alle Aufgaben pausieren?",

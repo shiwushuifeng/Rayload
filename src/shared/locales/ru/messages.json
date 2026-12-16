@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Не удалось приостановить все задачи",
     "resume-all-task": "Возобновить все",
     "delete-all-task": "Очистить очередь загрузок",
-    "resume-all-task-success": "Все задачи возобновлены",
+    "resume-result": "Возобновлено {resumed} · Пропущено {blocked} · Ошибок {failed}",
     "resume-all-task-fail": "Не удалось возобновить все задачи",
     "resume-all-task-confirm": "Возобновить все задачи?",
     "pause-all-task-confirm": "Приостановить все задачи?",

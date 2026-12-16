@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Az összes feladat szüneteltetése sikertelen",
     "resume-all-task": "Összes folytatása",
     "delete-all-task": "Letöltési sor ürítése",
-    "resume-all-task-success": "Minden feladat folytatva",
+    "resume-result": "Folytatva {resumed} · Kihagyva {blocked} · Sikertelen {failed}",
     "resume-all-task-fail": "Az összes feladat folytatása sikertelen",
     "resume-all-task-confirm": "Folytatja az összes feladatot?",
     "pause-all-task-confirm": "Szünetelteti az összes feladatot?",

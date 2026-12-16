@@ -15,6 +15,7 @@
  *   Drag edge  — pull the docked speed chip back out into the full capsule
  *   Right-click — same panel (long-press on Android)
  */
+import { showResumeResult } from '@shared/utils/resumeResult'
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { speedUnitOptions as speedUnits } from '@shared/utils/format'
@@ -614,8 +615,7 @@ async function handleResumeAll() {
   if (bulkAction.value) return
   bulkAction.value = 'resume'
   try {
-    await taskStore.resumeAllTask()
-    message.success(t('task.resume-all-task-success'))
+    showResumeResult(await taskStore.resumeAllTask(), t, message)
   } catch (error) {
     logger.error('Speedometer.resumeAll', error)
     message.error(t('task.resume-all-task-fail'))

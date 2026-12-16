@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Suspendarea tuturor sarcinilor a eșuat",
     "resume-all-task": "Reia tot",
     "delete-all-task": "Golește coada de descărcări",
-    "resume-all-task-success": "Toate sarcinile reluate",
+    "resume-result": "Reluate {resumed} · Omise {blocked} · Eșuate {failed}",
     "resume-all-task-fail": "Reluarea tuturor sarcinilor a eșuat",
     "resume-all-task-confirm": "Reluați toate sarcinile?",
     "pause-all-task-confirm": "Suspendați toate sarcinile?",

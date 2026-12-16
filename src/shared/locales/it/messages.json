@@ -1007,7 +1007,7 @@
     "pause-all-task-fail": "Impossibile mettere in pausa tutte le attività",
     "resume-all-task": "Riprendi tutto",
     "delete-all-task": "Svuota coda download",
-    "resume-all-task-success": "Tutte le attività riprese",
+    "resume-result": "Riprese {resumed} · Saltate {blocked} · Non riuscite {failed}",
     "resume-all-task-fail": "Impossibile riprendere tutte le attività",
     "resume-all-task-confirm": "Riprendere tutte le attività?",
     "pause-all-task-confirm": "Mettere in pausa tutte le attività?",
