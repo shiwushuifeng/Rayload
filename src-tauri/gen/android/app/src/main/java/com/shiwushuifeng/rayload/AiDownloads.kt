@@ -94,7 +94,8 @@ internal class AiDownloads(private val context: Context) {
       if (index == 0) require(uri.query == null)
       val existing = previous.withIndex().firstOrNull { (i, value) ->
         (i == 0) == (index == 0) && value.optString("id") == item.optString("id") &&
-          value.optString("provider") == item.optString("provider") && value.getString("url") == uri.toString()
+          providerFamily(value.optString("provider")) == providerFamily(item.optString("provider")) &&
+          value.getString("url") == uri.toString()
       }?.value
       if (item.optString("secret").isBlank() && item.optBoolean("saved")) {
         item.put("secret", existing?.optString("secret") ?: "")
@@ -119,10 +120,18 @@ internal class AiDownloads(private val context: Context) {
       connection.connectTimeout = 8000
       connection.readTimeout = 15000
       val token = entry.optString("secret")
-      if (body != null && entry.getString("provider") == "claude") {
-        connection.setRequestProperty("x-api-key", token)
-        connection.setRequestProperty("anthropic-version", "2023-06-01")
-      } else if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
+      if (body != null) {
+        when (entry.optString("provider")) {
+          "claude", "anthropic" -> {
+            connection.setRequestProperty("x-api-key", token)
+            connection.setRequestProperty("anthropic-version", "2023-06-01")
+          }
+          "azure" -> connection.setRequestProperty("api-key", token)
+          else -> if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
+        }
+      } else if (token.isNotBlank()) {
+        connection.setRequestProperty("Authorization", "Bearer $token")
+      }
       if (body != null) {
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
@@ -148,8 +157,9 @@ internal class AiDownloads(private val context: Context) {
   private fun intent(config: JSONObject, text: String): String {
     require(config.optString("secret").isNotBlank() && config.getString("model").isNotBlank())
     val provider = when (config.getString("provider")) {
-      "openai" -> OpenAi
-      "claude" -> Claude
+      "openai", "alibaba" -> OpenAi
+      "claude", "anthropic" -> Anthropic
+      "azure" -> Azure
       else -> error("Unknown provider")
     }
     val rules = """Return only JSON {"mode":"exact","terms":["name"]} for a named download or
@@ -166,7 +176,7 @@ internal class AiDownloads(private val context: Context) {
     fun parse(response: JSONObject): String
   }
 
-  private object OpenAi : Provider {
+  private open class OpenAiCompatible : Provider {
     override val path = "/chat/completions"
     override fun request(rules: String, text: String): JSONObject =
       JSONObject().put("messages", JSONArray()
@@ -177,7 +187,13 @@ internal class AiDownloads(private val context: Context) {
       response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
   }
 
-  private object Claude : Provider {
+  private object OpenAi : OpenAiCompatible()
+
+  private object Azure : OpenAiCompatible() {
+    override val path = "/chat/completions?api-version=2024-10-21"
+  }
+
+  private object Anthropic : Provider {
     override val path = "/messages"
     override fun request(rules: String, text: String): JSONObject =
       JSONObject().put("system", rules).put("max_tokens", 400)
@@ -186,6 +202,9 @@ internal class AiDownloads(private val context: Context) {
     override fun parse(response: JSONObject): String =
       response.getJSONArray("content").getJSONObject(0).getString("text")
   }
+
+  private fun providerFamily(provider: String): String =
+    if (provider == "claude") "anthropic" else provider
 
   @Suppress("DEPRECATION")
   private fun local(dir: String): String {

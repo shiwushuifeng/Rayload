@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "Termeni de utilizare, licență și răspundere",
     "consent-privacy-hint": "Cum rămân datele tale pe dispozitiv",
     "skip": "Skip",
-    "consent-disclaimer-hint": "Technical use, copyright and liability"
+    "consent-disclaimer-hint": "Technical use, copyright and liability",
+    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network"
   },
   "trash": {
     "title": "Trash",

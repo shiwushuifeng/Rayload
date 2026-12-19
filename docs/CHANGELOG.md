@@ -3,6 +3,34 @@
 All notable changes to the independent Rayload Android port are documented in
 this file.
 
+## v1.0.5 - 2026-12-19
+
+正式版。合并 v1.0.4.1 以来的全部改动：局域网连接向导、Web 文件互传、AI 下载、首次下载悬浮球引导、IPC 增量事件与触控热区优化。本版 AI 服务商支持 Anthropic、Azure OpenAI、阿里云 DashScope 与 OpenAI，并修复 beta.7 反馈的界面与 Android 文件访问问题。
+
+### Added
+
+- Added the LAN connection wizard (`LanConnectWizard.vue`) with local readiness checks, LAN discovery / QR / manual address tabs, pre-pair fingerprint verification, a 90-second remote confirmation wait, retry and diagnostic states, and an optional test task on completion.
+- Added Web File Transfer: an in-app `WebTransferView` workbench, browser-to-device chunked uploads (2 MiB chunks, pause/resume/retry), device-to-browser streaming downloads with `Range`, an 8-digit one-time pairing code, memory-only `HttpOnly` sessions, and shared server binding on port 6767 with the LAN API. The Web Transfer navigation entry can be toggled in navigation settings and is included in the onboarding preview.
+- Added the AI download workflow: exact and description-based search, confirmation card, local detection, HTTPS JSON and GitHub Releases resource sources with Bearer auth, a preset Rayload GitHub source, Android Keystore + AES-GCM encrypted API keys, and 27-locale copy. AI providers now include Anthropic, Azure OpenAI, Alibaba Cloud (DashScope) and OpenAI; the old Claude option is renamed to Anthropic and legacy `claude` configurations keep their saved keys.
+- Added the first-download floating orb guide and the split task IPC events `tasks:snapshot`, `tasks:delta` and `task:detail`.
+
+### Changed
+
+- Task snapshot and delta events replace full task-list payloads: idle task-list pushes shrink from about 682 KB to 147 B, and the 20-active-task case from about 696 KB to about 7 KB; BT detail events use a dedicated detail payload.
+- Compact task action buttons now meet the 44 px minimum touch target.
+- The onboarding Android permission welcome shows the AI download switch (off by default) and the "我要下载 Rayload" example.
+- The onboarding navigation preview shows the Web Transfer entry with localized hints in all 27 locales.
+
+### Fixed
+
+- Fixed the AI settings checkbox being stretched to the 44 px row height; checkboxes now stay 20 px inside 44 px rows.
+- Fixed the About panel staying blank when mounted while already visible by making the entrance animation watch immediate.
+- Fixed the Android "open containing folder" action to open the containing directory in a file manager instead of trying to preview the directory as a file.
+- Fixed Web Transfer "send file" and local import failing with `No such file or directory` for Android `content://` picker URIs by staging the picked stream into the app cache and cleaning the temporary file after use.
+- Fixed the AI download prompt presets to describe the three-field `method param:type` format and stopped AI description generation from overwriting an entered title or moving focus.
+- Fixed the AI search candidate download click handler so Vite parses the generated build, and fixed the Web transfer route compilation and task file-list borrow issues.
+- Fixed the optional LAN client address extraction on Axum 0.8 and the Windows test binary resource import so the workspace test suite can start and run.
+
 ## v1.0.5-beta.7 - 2026-12-19
 
 预发布。合并 beta.5 之后的全部改动：局域网连接向导、Web 文件互传、IPC 增量事件与首次下载悬浮球引导、AI 下载，以及触控热区与非用户可见修复。

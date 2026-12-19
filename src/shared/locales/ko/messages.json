@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "이용 약관, 라이선스 및 책임",
     "consent-privacy-hint": "데이터가 기기에 보관되는 방식",
     "skip": "Skip",
-    "consent-disclaimer-hint": "Technical use, copyright and liability"
+    "consent-disclaimer-hint": "Technical use, copyright and liability",
+    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network"
   },
   "trash": {
     "title": "Trash",

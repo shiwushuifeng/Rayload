@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "Conditions d'utilisation, licence et responsabilité",
     "consent-privacy-hint": "Comment vos données restent sur votre appareil",
     "skip": "Skip",
-    "consent-disclaimer-hint": "Technical use, copyright and liability"
+    "consent-disclaimer-hint": "Technical use, copyright and liability",
+    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network"
   },
   "trash": {
     "title": "Trash",

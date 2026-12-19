@@ -481,22 +481,68 @@ fn reveal_in_explorer(path: &str) -> Result<(), AppError> {
     let opened = env
         .call_static_method(
             activity,
-            "openFile",
+            "showItemInFolder",
             "(Landroid/content/Context;Ljava/lang/String;)Z",
             &[JValue::Object(&application), JValue::Object(&path_object)],
         )
         .and_then(|value| value.z())
         .map_err(|error| {
-            AppError::Io(format!("Failed to launch an Android file viewer: {error}"))
+            AppError::Io(format!("Failed to launch an Android file manager: {error}"))
         })?;
 
     if opened {
         Ok(())
     } else {
         Err(AppError::NotFound(format!(
-            "No Android app can preview the downloaded file at {path}"
+            "No Android file manager can open the folder containing {path}"
         )))
     }
+}
+
+/// Copies an Android `content://` picker URI into the app cache through the
+/// MainActivity bridge and returns the staged absolute file path.
+#[cfg(target_os = "android")]
+pub(crate) fn copy_content_uri_to_cache(uri: &str) -> Result<PathBuf, AppError> {
+    use jni::{
+        objects::{JObject, JString, JValue},
+        JavaVM,
+    };
+
+    let context = ndk_context::android_context();
+    // SAFETY: Tauri initializes ndk-context with the process-wide JavaVM and
+    // application context before any Web Transfer command runs.
+    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }
+        .map_err(|error| AppError::Io(format!("Failed to access Android JavaVM: {error}")))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|error| AppError::Io(format!("Failed to attach Android JNI thread: {error}")))?;
+    // SAFETY: The context local reference belongs to the Tauri Android runtime.
+    let application = unsafe { JObject::from_raw(context.context() as jni::sys::jobject) };
+    let activity = env
+        .find_class("com/shiwushuifeng/rayload/MainActivity")
+        .map_err(|error| AppError::Io(format!("Failed to find Android activity: {error}")))?;
+    let uri_object = env
+        .new_string(uri)
+        .map_err(|error| AppError::Io(format!("Failed to encode Android URI: {error}")))?;
+    let staged = env
+        .call_static_method(
+            activity,
+            "copyContentUriToCache",
+            "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(&application), JValue::Object(&uri_object)],
+        )
+        .and_then(|value| value.l())
+        .map_err(|error| AppError::Io(format!("Failed to copy Android file: {error}")))?;
+    if staged.is_null() {
+        return Err(AppError::Io(
+            "Failed to read the selected Android file".into(),
+        ));
+    }
+    let staged: String = env
+        .get_string(&JString::from(staged))
+        .map_err(|error| AppError::Io(format!("Failed to decode staged Android path: {error}")))?
+        .into();
+    Ok(PathBuf::from(staged))
 }
 
 /// Windows implementation: direct Shell API calls with UNC prefix stripping.

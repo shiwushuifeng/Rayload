@@ -79,6 +79,7 @@ watch(
       animate.value = true
     })
   },
+  { immediate: true },
 )
 
 const techStack = [

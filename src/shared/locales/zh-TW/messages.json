@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "使用條款、授權與責任說明",
     "consent-privacy-hint": "瞭解您的資料如何保留在本機",
     "skip": "略過",
-    "consent-disclaimer-hint": "技術用途、版權與責任說明"
+    "consent-disclaimer-hint": "技術用途、版權與責任說明",
+    "nav-hint-web-transfer": "透過區域網路與瀏覽器互傳檔案"
   },
   "trash": {
     "title": "回收站",

@@ -1,3 +1,54 @@
+# Rayload v1.0.5（正式版）
+
+- 发布日期：2026-12-19
+- Git 标签：`v1.0.5`
+- Android 版本：`versionName = 1.0.5`、`versionCode = 10026`
+- 目标架构：`arm64-v8a`（含 `--features plugin_engine`）
+- 签名证书：正式发布证书（SHA-256 `f4efa2dffcf4346bfdc4557a2f7c1ff1d8cfeeaa570328aeec9f767d05521bdb`）
+- 正式发布页：https://github.com/shiwushuifeng/Rayload/releases/tag/v1.0.5
+
+---
+
+本版合并 v1.0.4.1 以来的全部改动，是 v1.0.5 系列的正式版本。
+
+## 新增
+
+- **局域网连接向导**：在「局域网设备」页提供统一的「连接设备」入口，包含本机准备检查、局域网搜索 / 扫码 / 手动地址三种方式、配对前指纹核对、90 秒远端确认等待、重试与诊断状态，以及完成后的备注、设备颜色和可选测试任务。
+- **Web 文件互传**：新增独立的「Web 互传」页面，可在应用内开启服务、展示二维码与 8 位配对码、查看接收进度并添加共享文件；支持浏览器到本机的 2 MiB 分片上传（暂停、继续、失败重试）和本机到浏览器的流式下载（支持 `Range` 断点续传）。与 LAN 控制 API 共用 6767 端口，默认关闭；采用一次性配对码、内存 `HttpOnly` 会话、同源校验和路径校验。导航栏入口可在「导航栏自定义」中开关，启动向导也会展示该入口。
+- **AI 下载**：支持精确查找和描述查找，包含候选列表、资源详情、确认卡片、本地检测和现有下载链路复用。AI 服务商支持 Anthropic、Azure OpenAI、阿里云 DashScope（通义千问兼容模式）与 OpenAI；旧的 Claude 配置会自动迁移为 Anthropic，已保存的密钥不会丢失。API Key 使用 Android Keystore + AES-GCM 加密保存，资源源支持添加、编辑、删除、启停、排序、Bearer 鉴权以及 GitHub Releases 附件；内置「Rayload · GitHub」预设源。
+- **首次下载引导**：首次下载后显示悬浮球引导，可选择授权、拒绝或关闭；引导标记持久化保存。
+
+## 改进
+
+- **任务 IPC 增量更新**：拆分为 `tasks:snapshot`、`tasks:delta` 和 `task:detail` 事件，空闲任务列表负载由约 682 KB 降至 147 B，20 个活动任务场景由约 696 KB 降至约 7 KB，BT 详情使用独立负载。
+- **触控热区**：紧凑任务按钮提升到 44 px 最小触控目标。
+- **引导与语言**：Android 权限引导页展示 AI 下载开关（默认关闭）和「我要下载 Rayload」示例；Web 互传导航入口提示覆盖 27 种语言。
+
+## 修复
+
+- 修复 AI 设置中复选框被拉伸到整行高度的问题，复选框保持 20 px，所在行仍满足 44 px 触控高度。
+- 修复「关于」页面在挂载时已处于显示状态却不播放入场动画、内容不可见的问题。
+- 修复 Android「打开所在目录」：现在通过文件管理器打开文件所在目录，不再把目录当作文件尝试预览。
+- 修复 Web 互传「发送文件」和本地导入在 Android 上遇到 `content://` 选择器 URI 时报告 `No such file or directory` 的问题：先将所选内容暂存到应用缓存，使用后清理临时文件。
+- 修正 AI 提示词预设，明确三字段 `方法名 参数名:类型` 格式；AI 生成简介不再覆盖已填标题或抢占输入焦点。
+- 修复 AI 搜索候选卡片的下载点击处理在 Vite 构建中的解析问题，以及 Web 互传路由编译和任务文件列表借用问题。
+- 适配 Axum 0.8 的可选客户端地址提取，并修复 Windows 测试二进制的资源链接问题。
+
+## 验证
+
+- `pnpm lint`、`pnpm format:check`、`pnpm check:repo`、`vue-tsc --noEmit` 通过。
+- 前端 `pnpm test`：107 个测试文件 / 1281 个用例通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml --workspace --all-targets`：445 个通过，5 个忽略，0 个失败。
+- `cargo check --manifest-path src-tauri/Cargo.toml --lib` 与 Android 目标 `cargo check --lib --target aarch64-linux-android --features plugin_engine` 通过；Gradle `:app:compileUniversalReleaseKotlin` 通过。
+- 发布包由 CI 触发构建并签名；APK 资产、SHA-256 与签名以 GitHub Release 为准。
+
+## 已知问题
+
+- 真机验收项仍需在安装本正式版后确认：AI 真实 API 联调、GitHub Releases 预设源实际检索与下载、多源优先级 / 去重 / 鉴权 / 部分源失效、Keystore 重启恢复、Android 11+ 应用可见性与存储权限、HTTP / 磁力 / 种子 / APK 安装完整流程、向导 / 深浅色 / 27 种语言 / 触控布局，以及 Lite、Full、ARM64、x86_64 兼容性。
+- 本地检测受 Android 包可见性和文件访问权限约束，无法保证发现所有已安装应用及文件；描述搜索的覆盖范围取决于已配置资源源和资源元数据；远程种子沿用现有文件选择流程。
+
+---
+
 # Rayload v1.0.5-beta.7（预发布）
 
 - 发布日期：2026-12-19

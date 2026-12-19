@@ -9,8 +9,43 @@ export interface Source extends Credentials {
   enabled: boolean
   protocol: 'json'
 }
+export type ProviderId = 'openai' | 'anthropic' | 'azure' | 'alibaba'
+export interface ProviderPreset {
+  id: ProviderId
+  label: string
+  url: string
+  modelHint: string
+}
+export const providerPresets: readonly ProviderPreset[] = [
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    url: 'https://api.anthropic.com/v1',
+    modelHint: 'claude-sonnet-4-5',
+  },
+  {
+    id: 'azure',
+    label: 'Azure OpenAI',
+    url: 'https://your-resource.openai.azure.com/openai/deployments/your-deployment',
+    modelHint: 'deployment name',
+  },
+  {
+    id: 'alibaba',
+    label: 'Alibaba Cloud (DashScope)',
+    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    modelHint: 'qwen-plus',
+  },
+  { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1', modelHint: 'gpt-4o-mini' },
+]
+export function normalizeProvider(value: string): ProviderId | null {
+  const provider = value === 'claude' ? 'anthropic' : value
+  for (const preset of providerPresets) {
+    if (preset.id === provider) return preset.id
+  }
+  return null
+}
 export interface Settings extends Credentials {
-  provider: 'openai' | 'claude'
+  provider: ProviderId
   model: string
   sources: Source[]
 }

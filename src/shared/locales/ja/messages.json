@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "利用条件・ライセンス・責任について",
     "consent-privacy-hint": "データが端末内に保持される仕組み",
     "skip": "Skip",
-    "consent-disclaimer-hint": "Technical use, copyright and liability"
+    "consent-disclaimer-hint": "Technical use, copyright and liability",
+    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network"
   },
   "trash": {
     "title": "Trash",

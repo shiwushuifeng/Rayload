@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "使用条款、许可与责任说明",
     "consent-privacy-hint": "了解你的数据如何保留在本机",
     "skip": "跳过",
-    "consent-disclaimer-hint": "技术用途、版权与责任说明"
+    "consent-disclaimer-hint": "技术用途、版权与责任说明",
+    "nav-hint-web-transfer": "在局域网内与浏览器互传文件"
   },
   "trash": {
     "title": "回收站",

@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { aiRequest, loadSettings } from '@/composables/useAiDownloads'
-import type { Settings, Credentials } from '@shared/utils/aiDownloads'
+import { providerPresets, type Settings, type Credentials } from '@shared/utils/aiDownloads'
 const { t } = useI18n()
 const sourceId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
 const config = ref<Settings>()
@@ -29,9 +29,14 @@ function resetKey(entry: Credentials) {
 function changeProvider() {
   const c = config.value
   if (!c) return
-  c.url = c.provider === 'claude' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1'
+  const preset = providerPresets.find((item) => item.id === c.provider)
+  if (!preset) return
+  c.url = preset.url
   c.model = ''
   resetKey(c)
+}
+function modelHint() {
+  return providerPresets.find((item) => item.id === config.value?.provider)?.modelHint ?? ''
 }
 function addRayload() {
   config.value?.sources.push({
@@ -54,12 +59,13 @@ function move(i: number, delta: number) {
       <label
         >{{ t('ai.provider')
         }}<select v-model="config.provider" @change="changeProvider">
-          <option value="openai">OpenAI</option>
-          <option value="claude">Claude</option>
+          <option v-for="provider in providerPresets" :key="provider.id" :value="provider.id">
+            {{ provider.label }}
+          </option>
         </select></label
       >
       <label>Base URL<input v-model.trim="config.url" type="url" @input="resetKey(config)" /></label>
-      <label>{{ t('ai.model') }}<input v-model.trim="config.model" /></label>
+      <label>{{ t('ai.model') }}<input v-model.trim="config.model" :placeholder="modelHint()" /></label>
       <label
         >API Key<input
           v-model.trim="config.secret"

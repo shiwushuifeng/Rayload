@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { parseIntent, validDownload, adapters, mergeResults, matchLocal } from '../aiDownloads'
+import {
+  parseIntent,
+  validDownload,
+  adapters,
+  mergeResults,
+  matchLocal,
+  normalizeProvider,
+  providerPresets,
+} from '../aiDownloads'
 
 const source = {
   name: 'primary',
@@ -23,6 +31,18 @@ const [apk] = adapters.json.parse(
 )
 
 describe('AI download catalog', () => {
+  it('offers the common A providers and migrates the legacy Claude option', () => {
+    expect(providerPresets.map((preset) => preset.id)).toEqual(['anthropic', 'azure', 'alibaba', 'openai'])
+    expect(providerPresets.map((preset) => preset.url)).toEqual([
+      'https://api.anthropic.com/v1',
+      'https://your-resource.openai.azure.com/openai/deployments/your-deployment',
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      'https://api.openai.com/v1',
+    ])
+    expect(normalizeProvider('claude')).toBe('anthropic')
+    expect(normalizeProvider('anthropic')).toBe('anthropic')
+    expect(normalizeProvider('missing')).toBeNull()
+  })
   it('accepts only structured terms and ignores suggested links', () => {
     expect(parseIntent('{"mode":"exact","terms":[" Reader "],"url":"https://model.test"}')).toEqual({
       exact: true,

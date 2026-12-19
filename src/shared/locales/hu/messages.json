@@ -1354,7 +1354,8 @@
     "consent-eula-hint": "Használati feltételek, licenc és felelősség",
     "consent-privacy-hint": "Hogyan maradnak adataid az eszközön",
     "skip": "Skip",
-    "consent-disclaimer-hint": "Technical use, copyright and liability"
+    "consent-disclaimer-hint": "Technical use, copyright and liability",
+    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network"
   },
   "trash": {
     "title": "Trash",

@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "version": "1.0.5-beta.7",
+  "version": "1.0.5",
   "build": {
     "beforeBuildCommand": "pnpm build"
   },
   "bundle": {
     "android": {
-      "versionCode": 10025,
+      "versionCode": 10026,
       "minSdkVersion": 24
     },
     "externalBin": [

@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -109,6 +110,116 @@ class MainActivity : TauriActivity() {
         )
       }
       return startActivitySafely(context, intent)
+    }
+
+    /**
+     * Opens the containing folder for a file or the folder itself in the system
+     * file manager. DocumentsUI opens directory document URIs directly when the
+     * intent MIME type is vnd.android.document/directory.
+     */
+    @Keep
+    @JvmStatic
+    fun showItemInFolder(context: Context, rawPath: String): Boolean {
+      val target = File(rawPath)
+      val directory = when {
+        target.isDirectory -> target
+        target.parentFile?.isDirectory == true -> target.parentFile
+        else -> return false
+      }
+      val uri = documentUriForDirectory(directory) ?: return false
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+        addFlags(
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_ACTIVITY_NEW_TASK,
+        )
+      }
+      return startActivitySafely(context, intent)
+    }
+
+    /**
+     * Copies a content:// picker URI into a per-file cache directory and
+     * returns that file path. Native Rust can then stream the file as usual;
+     * the caller removes the staged file after import or upload.
+     */
+    @Keep
+    @JvmStatic
+    fun copyContentUriToCache(context: Context, rawUri: String): String? {
+      return try {
+        val uri = Uri.parse(rawUri)
+        val directory = File(
+          context.cacheDir,
+          "web-transfer-picks/${java.util.UUID.randomUUID()}",
+        ).apply { mkdirs() }
+        val originalName = contentDisplayName(context, uri) ?: "picked-file"
+        val safeName = originalName
+          .replace('/', '_')
+          .replace('\\', '_')
+          .ifBlank { "picked-file" }
+        val destination = File(directory, safeName)
+        val input = context.contentResolver.openInputStream(uri) ?: return null
+        input.use { source ->
+          destination.outputStream().use { target -> source.copyTo(target) }
+        }
+        destination.absolutePath
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+    private fun contentDisplayName(context: Context, uri: Uri): String? {
+      runCatching {
+        context.contentResolver.query(
+          uri,
+          arrayOf(OpenableColumns.DISPLAY_NAME),
+          null,
+          null,
+          null,
+        )?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0) {
+              val name = cursor.getString(index)
+              if (!name.isNullOrBlank()) return name
+            }
+          }
+        }
+      }
+      return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    }
+
+    private fun documentUriForDirectory(directory: File): Uri? {
+      val canonical = runCatching { directory.canonicalFile }.getOrElse { return null }
+      if (!canonical.isDirectory) return null
+      val absolute = canonical.absolutePath
+      val primaryRoot = runCatching {
+        Environment.getExternalStorageDirectory().canonicalFile
+      }.getOrNull()
+      if (primaryRoot != null) {
+        val rootPath = primaryRoot.absolutePath.trimEnd('/')
+        if (absolute == rootPath || absolute.startsWith("$rootPath/")) {
+          val relative = absolute.removePrefix(rootPath).trimStart('/')
+          return DocumentsContract.buildDocumentUri(
+            EXTERNAL_STORAGE_DOCUMENTS,
+            "primary:$relative",
+          )
+        }
+      }
+      val storagePrefix = "/storage/"
+      if (absolute.startsWith(storagePrefix)) {
+        val parts = absolute.removePrefix(storagePrefix).split('/')
+        val volume = parts.firstOrNull().orEmpty()
+        if (volume.isNotEmpty() && volume != "emulated" && volume != "self") {
+          val relative = parts.drop(1).joinToString("/")
+          if (File("/storage/$volume").isDirectory) {
+            return DocumentsContract.buildDocumentUri(
+              EXTERNAL_STORAGE_DOCUMENTS,
+              "$volume:$relative",
+            )
+          }
+        }
+      }
+      return null
     }
 
     /** Launches the package installer for an APK the user downloaded. */

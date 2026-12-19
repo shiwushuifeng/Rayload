@@ -123,8 +123,9 @@ pub async fn web_transfer_import_files(
 
     let mut imported = Vec::new();
     for raw in paths {
-        let src = PathBuf::from(&raw);
-        let metadata = tokio::fs::metadata(&src)
+        let staged = stage_picked_file(&raw)?;
+        let src = staged.path.as_path();
+        let metadata = tokio::fs::metadata(src)
             .await
             .map_err(|error| AppError::Io(error.to_string()))?;
         if !metadata.is_file() {
@@ -136,7 +137,7 @@ pub async fn web_transfer_import_files(
             .ok_or_else(|| AppError::InvalidInput("invalid source filename".into()))?;
         let name = validate_transfer_filename(raw_name).map_err(AppError::InvalidInput)?;
         let dest = unique_target_path(&receive_dir, &name);
-        tokio::fs::copy(&src, &dest)
+        tokio::fs::copy(src, &dest)
             .await
             .map_err(|error| AppError::Io(error.to_string()))?;
         imported.push(
@@ -200,6 +201,46 @@ struct RemoteWebSessionEntry {
 #[derive(Default)]
 pub struct RemoteWebClientState {
     sessions: Mutex<HashMap<String, RemoteWebSessionEntry>>,
+}
+
+/// A picked file whose Android `content://` URI was staged in the app cache.
+/// Dropping the value removes the staged file and its per-file directory.
+struct PickedTransferFile {
+    path: PathBuf,
+    staging_dir: Option<PathBuf>,
+}
+
+impl Drop for PickedTransferFile {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.staging_dir {
+            let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+fn stage_picked_file(raw: &str) -> Result<PickedTransferFile, AppError> {
+    if raw.starts_with("content://") {
+        #[cfg(target_os = "android")]
+        {
+            let path = crate::commands::fs::copy_content_uri_to_cache(raw)?;
+            let staging_dir = path.parent().map(PathBuf::from);
+            return Ok(PickedTransferFile {
+                path,
+                staging_dir,
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            return Err(AppError::InvalidInput(
+                "content URI paths are only supported on Android".into(),
+            ));
+        }
+    }
+    Ok(PickedTransferFile {
+        path: PathBuf::from(raw),
+        staging_dir: None,
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -404,8 +445,9 @@ pub async fn web_transfer_remote_upload(
     path: String,
 ) -> Result<(), AppError> {
     let session = get_remote_session(&clients, &session_id)?;
-    let src = PathBuf::from(&path);
-    let metadata = tokio::fs::metadata(&src)
+    let staged = stage_picked_file(&path)?;
+    let src = staged.path.as_path();
+    let metadata = tokio::fs::metadata(src)
         .await
         .map_err(|error| AppError::Io(error.to_string()))?;
     if !metadata.is_file() {
@@ -442,7 +484,7 @@ pub async fn web_transfer_remote_upload(
         .ok_or_else(|| AppError::Lan("missing upload id".into()))?
         .to_string();
 
-    let mut file = tokio::fs::File::open(&src)
+    let mut file = tokio::fs::File::open(src)
         .await
         .map_err(|error| AppError::Io(error.to_string()))?;
     let mut offset = 0u64;

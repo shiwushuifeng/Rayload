@@ -3,6 +3,7 @@ import {
   adapters,
   matchLocal,
   mergeResults,
+  normalizeProvider,
   parseIntent,
   type Settings,
   type Inventory,
@@ -25,7 +26,12 @@ export async function aiRequest(request: object) {
   throw Error('timeout')
 }
 export async function loadSettings(): Promise<Settings> {
-  return JSON.parse(await aiRequest({ op: 'load' }))
+  const settings: Settings = JSON.parse(await aiRequest({ op: 'load' }))
+  // Older builds stored the Claude option as "claude"; Anthropic is the
+  // provider name that replaced it.
+  const provider = normalizeProvider(settings.provider)
+  if (provider) settings.provider = provider
+  return settings
 }
 export async function searchResources(text: string, dir: string) {
   const config = await loadSettings()

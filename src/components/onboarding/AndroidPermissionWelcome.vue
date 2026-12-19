@@ -24,6 +24,7 @@ import {
   SparklesOutline,
   StatsChartOutline,
   SunnyOutline,
+  SwapHorizontalOutline,
   TrashOutline,
   VideocamOutline,
   WifiOutline,
@@ -146,6 +147,12 @@ const navigationItems = computed<Array<{ key: NavigationItemKey; label: string; 
       label: t('navigation.lan-devices'),
       hint: t('onboarding.nav-hint-lan-devices'),
       icon: WifiOutline,
+    },
+    {
+      key: 'web-transfer',
+      label: t('navigation.web-transfer'),
+      hint: t('onboarding.nav-hint-web-transfer'),
+      icon: SwapHorizontalOutline,
     },
     {
       key: 'trash',
