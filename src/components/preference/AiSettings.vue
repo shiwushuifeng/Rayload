@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { aiRequest, loadSettings } from '@/composables/useAiDownloads'
 import { providerPresets, type Settings, type Credentials } from '@shared/utils/aiDownloads'
+import AiTestBadge from '@/components/common/AiTestBadge.vue'
 const { t } = useI18n()
 const sourceId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
 const config = ref<Settings>()
@@ -54,7 +55,7 @@ function move(i: number, delta: number) {
 </script>
 <template>
   <details class="ai-panel">
-    <summary>{{ t('ai.settings') }}</summary>
+    <summary>{{ t('ai.settings') }}<AiTestBadge /></summary>
     <fieldset v-if="config" :disabled="busy" @input="status = ''">
       <label
         >{{ t('ai.provider')

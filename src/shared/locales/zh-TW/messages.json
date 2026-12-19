@@ -1665,6 +1665,7 @@
     "partial": "部分來源查詢失敗，請重試",
     "error": "請檢查模型、金鑰、HTTPS 來源及網路後重試",
     "hint": "請在一般設定中設定 AI。僅將你的請求傳送給模型。",
-    "example": "我要下載 Rayload"
+    "example": "我要下載 Rayload",
+    "test": "測試"
   }
 }

@@ -1665,6 +1665,7 @@
     "partial": "Alcune fonti non disponibili. Riprova.",
     "error": "Controlla modello, chiave, fonti HTTPS e rete e riprova.",
     "hint": "Configura IA in Generali. Solo la richiesta viene inviata al modello.",
-    "example": "Scarica Rayload"
+    "example": "Scarica Rayload",
+    "test": "Test"
   }
 }

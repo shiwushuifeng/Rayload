@@ -1665,6 +1665,7 @@
     "partial": "Certaines sources ont échoué. Réessayez.",
     "error": "Vérifiez le modèle, la clé, les sources HTTPS et le réseau puis réessayez.",
     "hint": "Configurez l’IA dans Général. Seule la requête est envoyée au modèle.",
-    "example": "Télécharger Rayload"
+    "example": "Télécharger Rayload",
+    "test": "Test"
   }
 }

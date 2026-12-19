@@ -1665,6 +1665,7 @@
     "partial": "Néhány forrás hibás. Próbálja újra.",
     "error": "Ellenőrizze a modellt, kulcsot, HTTPS-forrásokat és hálózatot, majd próbálja újra.",
     "hint": "Az AI az általános beállításokban állítható be. Csak a kérés jut el a modellhez.",
-    "example": "Rayload letöltése"
+    "example": "Rayload letöltése",
+    "test": "Teszt"
   }
 }

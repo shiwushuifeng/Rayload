@@ -1665,6 +1665,7 @@
     "partial": "Enkele bronnen mislukt. Probeer opnieuw.",
     "error": "Controleer model, sleutel, HTTPS-bronnen en netwerk en probeer opnieuw.",
     "hint": "Stel AI in onder Algemeen. Alleen de vraag gaat naar het model.",
-    "example": "Rayload downloaden"
+    "example": "Rayload downloaden",
+    "test": "Test"
   }
 }

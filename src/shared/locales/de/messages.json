@@ -1665,6 +1665,7 @@
     "partial": "Einige Quellen fehlen. Erneut versuchen.",
     "error": "Modell, Schlüssel, HTTPS-Quellen und Netzwerk prüfen und erneut versuchen.",
     "hint": "KI unter Allgemein einrichten. Nur die Anfrage geht an das Modell.",
-    "example": "Rayload herunterladen"
+    "example": "Rayload herunterladen",
+    "test": "Test"
   }
 }

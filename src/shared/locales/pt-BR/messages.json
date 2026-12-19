@@ -1665,6 +1665,7 @@
     "partial": "Algumas fontes falharam. Tente novamente.",
     "error": "Confira modelo, chave, fontes HTTPS e rede e tente novamente.",
     "hint": "Configure a IA em Geral. Só a solicitação é enviada ao modelo.",
-    "example": "Baixar Rayload"
+    "example": "Baixar Rayload",
+    "test": "Teste"
   }
 }

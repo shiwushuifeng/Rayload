@@ -1665,6 +1665,7 @@
     "partial": "Some sources failed. Retry.",
     "error": "Check model, key, HTTPS sources and network, then retry.",
     "hint": "Configure AI in General. Only your request is sent to the model.",
-    "example": "Download Rayload"
+    "example": "Download Rayload",
+    "test": "Test"
   }
 }

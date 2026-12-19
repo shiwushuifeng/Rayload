@@ -1665,6 +1665,7 @@
     "partial": "部分源查询失败，请重试",
     "error": "请检查模型、密钥、HTTPS 源及网络后重试",
     "hint": "在常规设置中配置 AI。仅将你的请求发送给模型。",
-    "example": "我要下载 Rayload"
+    "example": "我要下载 Rayload",
+    "test": "测试"
   }
 }

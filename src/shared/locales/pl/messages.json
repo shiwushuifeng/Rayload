@@ -1665,6 +1665,7 @@
     "partial": "Błąd części źródeł. Ponów.",
     "error": "Sprawdź model, klucz, źródła HTTPS i sieć i ponów.",
     "hint": "Skonfiguruj AI w ustawieniach ogólnych. Model otrzyma tylko zapytanie.",
-    "example": "Pobierz Rayload"
+    "example": "Pobierz Rayload",
+    "test": "Test"
   }
 }

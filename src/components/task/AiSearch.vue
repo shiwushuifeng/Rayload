@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { bytesToSize } from '@shared/utils'
 import { searchResources } from '@/composables/useAiDownloads'
 import type { Resource } from '@shared/utils/aiDownloads'
+import AiTestBadge from '@/components/common/AiTestBadge.vue'
 const props = defineProps<{ dir: string }>()
 const emit = defineEmits<{ download: [item: Resource] }>()
 const { t } = useI18n()
@@ -41,7 +42,7 @@ async function search() {
 </script>
 <template>
   <details class="ai-panel">
-    <summary>{{ t('ai.title') }}</summary>
+    <summary>{{ t('ai.title') }}<AiTestBadge /></summary>
     <p>{{ t('ai.hint') }}</p>
     <input
       v-model="query"

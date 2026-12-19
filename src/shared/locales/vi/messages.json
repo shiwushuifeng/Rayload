@@ -1665,6 +1665,7 @@
     "partial": "Một số nguồn bị lỗi. Thử lại.",
     "error": "Kiểm tra mô hình, khóa, nguồn HTTPS và mạng rồi thử lại.",
     "hint": "Cấu hình AI trong mục Chung. Chỉ gửi yêu cầu tới mô hình.",
-    "example": "Tải Rayload"
+    "example": "Tải Rayload",
+    "test": "Thử nghiệm"
   }
 }

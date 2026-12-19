@@ -1665,6 +1665,7 @@
     "partial": "Bazı kaynaklar başarısız. Tekrar deneyin.",
     "error": "Modeli, anahtarı, HTTPS kaynaklarını ve ağı kontrol edip tekrar deneyin.",
     "hint": "Genel ayarlarda YZ yapılandırın. Modele yalnızca istek gönderilir.",
-    "example": "Rayload indir"
+    "example": "Rayload indir",
+    "test": "Test"
   }
 }

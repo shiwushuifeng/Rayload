@@ -5,6 +5,7 @@ const { preferenceLabelWidth } = usePreferenceLabelWidth()
  * extension, clipboard), notifications, update, appearance, startup & tray, default programs.
  */
 import AiSettings from './AiSettings.vue'
+import AiTestBadge from '@/components/common/AiTestBadge.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePreferenceStore } from '@/stores/preference'
@@ -408,7 +409,10 @@ onMounted(async () => {
         size="small"
         class="form-preference"
       >
-        <NFormItem v-if="isAndroid" :label="t('ai.title')">
+        <NFormItem v-if="isAndroid">
+          <template #label>
+            <span class="ai-label">{{ t('ai.title') }}<AiTestBadge /></span>
+          </template>
           <NSwitch v-model:value="form.aiDownloadEnabled" style="min-height: 44px" />
         </NFormItem>
         <AiSettings v-if="isAndroid && form.aiDownloadEnabled" />
@@ -835,6 +839,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.ai-label {
+  display: inline-flex;
+  align-items: center;
+}
+
 .language-dialog {
   display: flex;
   flex-direction: column;

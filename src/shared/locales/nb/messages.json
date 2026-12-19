@@ -1665,6 +1665,7 @@
     "partial": "Noen kilder feilet. Prøv igjen.",
     "error": "Sjekk modell, nøkkel, HTTPS-kilder og nettverk og prøv igjen.",
     "hint": "Konfigurer KI under Generelt. Bare forespørselen sendes til modellen.",
-    "example": "Last ned Rayload"
+    "example": "Last ned Rayload",
+    "test": "Test"
   }
 }

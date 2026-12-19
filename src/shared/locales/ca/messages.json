@@ -1665,6 +1665,7 @@
     "partial": "Algunes fonts han fallat. Torneu-ho a provar.",
     "error": "Reviseu el model, la clau, les fonts HTTPS i la xarxa i torneu-ho a provar.",
     "hint": "Configureu la IA a General. Només s’envia la petició al model.",
-    "example": "Baixa Rayload"
+    "example": "Baixa Rayload",
+    "test": "Prova"
   }
 }

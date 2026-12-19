@@ -57,9 +57,27 @@ New to Rayload? Start with the quick start, then open the guide for your setup.
 > host, or distribute any copyrighted content. Users are solely responsible for
 > ensuring their downloads comply with local laws and copyright regulations.
 >
+> **AI features (test):** AI-assisted search and download features are
+> experimental and may change or be removed without notice. AI model output and
+> third-party resource sources can be inaccurate, incomplete, outdated, or
+> unsuitable. You must independently verify any result before downloading,
+> installing, or using it. You are solely responsible for how you use AI
+> features, for the content you download, and for complying with applicable laws
+> and the terms of any model provider, resource source, or third-party rights.
+> Rayload and its maintainers provide these features "as is", do not control or
+> endorse AI output or third-party content, and accept no legal liability
+> arising from their use.
+>
 > **中文：** 本项目仅供技术交流与学习，请勿用于任何商业用途或非法下载。
 > Rayload 仅提供 P2P/HTTP 下载技术，不存储、不提供、不分发任何下载资源内容；
 > 用户应确保所下载内容拥有合法版权，并自行承担相关法律责任。
+>
+> **AI 功能（测试）：** AI 辅助搜索与下载功能仍处于测试阶段，可能随时调整或
+> 移除。模型输出及第三方资源源的检索结果可能不准确、不完整、已过时或不适用；
+> 下载、安装或使用前请自行核实。使用 AI 功能、下载内容以及遵守适用法律、
+> 模型服务条款、资源源条款和第三方权利的责任均由用户自行承担。Rayload 及其
+> 维护者不对 AI 生成结果或第三方内容提供保证，亦不承担因使用上述功能产生的
+> 任何法律责任。
 
 ## Screenshots
 

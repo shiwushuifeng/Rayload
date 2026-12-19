@@ -1665,6 +1665,7 @@
     "partial": "Beberapa sumber gagal. Coba lagi.",
     "error": "Periksa model, kunci, sumber HTTPS dan jaringan lalu coba lagi.",
     "hint": "Atur AI di Umum. Hanya permintaan yang dikirim ke model.",
-    "example": "Unduh Rayload"
+    "example": "Unduh Rayload",
+    "test": "Uji"
   }
 }

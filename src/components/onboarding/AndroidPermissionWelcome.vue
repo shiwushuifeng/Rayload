@@ -51,6 +51,7 @@ import {
   restartAndroidApp,
 } from '@/composables/useAndroidNative'
 import { useTheme } from '@/composables/useTheme'
+import AiTestBadge from '@/components/common/AiTestBadge.vue'
 import { useNavigationVisibility, type NavigationItemKey } from '@/composables/useNavigationVisibility'
 import { useEngineStore } from '@/stores/engine'
 import { relaunch } from '@tauri-apps/plugin-process'
@@ -672,7 +673,7 @@ onMounted(() => {
                     </div>
                     <div class="onboarding__row">
                       <div class="onboarding__row-copy">
-                        <strong>{{ t('ai.title') }}</strong>
+                        <strong>{{ t('ai.title') }}<AiTestBadge /></strong>
                         <span>“{{ t('ai.example') }}” · {{ t('ai.hint') }}</span>
                       </div>
                       <NSwitch v-model:value="aiDownloadEnabled" style="min-height: 44px" />

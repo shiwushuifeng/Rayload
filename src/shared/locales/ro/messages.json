@@ -1665,6 +1665,7 @@
     "partial": "Unele surse au eșuat. Reîncearcă.",
     "error": "Verifică modelul, cheia, sursele HTTPS și rețeaua și reîncearcă.",
     "hint": "Configurează AI în General. Doar cererea este trimisă modelului.",
-    "example": "Descarcă Rayload"
+    "example": "Descarcă Rayload",
+    "test": "Test"
   }
 }
