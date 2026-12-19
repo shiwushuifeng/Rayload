@@ -136,13 +136,10 @@ const compactStatusColor = computed(() => {
     "
   >
     <div class="compact-body" :draggable="contentDraggable" @dragstart="dragTaskContent(task, $event)">
-      <span
-        class="compact-file-icon"
-        :class="`compact-file-icon--${fileIcon.tone}`"
-        data-task-drag-handle
-        aria-hidden="true"
-      >
-        <NIcon :size="15"><component :is="fileIcon.icon" /></NIcon>
+      <span class="compact-drag-handle" data-task-drag-handle aria-hidden="true">
+        <span class="compact-file-icon" :class="`compact-file-icon--${fileIcon.tone}`">
+          <NIcon :size="15"><component :is="fileIcon.icon" /></NIcon>
+        </span>
       </span>
       <span v-if="task.remote" class="compact-remote-badge">{{ task.remote.deviceName }}</span>
       <MTooltip placement="bottom-start">
@@ -252,15 +249,32 @@ const compactStatusColor = computed(() => {
   min-height: 44px;
   padding: 6px 8px;
 }
-.compact-file-icon {
+.compact-drag-handle {
   display: grid;
   flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+}
+.compact-file-icon {
+  display: grid;
   width: 24px;
   height: 24px;
   place-items: center;
   color: var(--m3-primary);
   background: color-mix(in srgb, var(--m3-primary) 12%, var(--m3-surface-container));
   border-radius: 8px;
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .compact-body {
+    gap: 4px;
+    padding: 0 4px 0 2px;
+  }
+  .compact-drag-handle {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+  }
 }
 .compact-file-icon--video {
   color: var(--m3-tertiary);

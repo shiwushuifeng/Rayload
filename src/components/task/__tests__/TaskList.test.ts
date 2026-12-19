@@ -181,12 +181,13 @@ describe('TaskList', () => {
     })
     const taskStore = useTaskStore()
     taskStore.setTaskPageSize(2)
-    taskStore.taskList = ['a', 'b', 'c'].map(createTaskWithGid)
+    const stat = { downloadSpeed: 0, uploadSpeed: 0, numActive: 3, numWaiting: 0, numStopped: 0, numStoppedTotal: 0 }
+    taskStore.applyFull({ sequence: 1, stat, tasks: ['a', 'b', 'c'].map(createTaskWithGid) })
     await wrapper.vm.$nextTick()
 
     expect(wrapper.findAll('.full-task-item')).toHaveLength(3)
 
-    taskStore.taskList = ['a'].map(createTaskWithGid)
+    taskStore.applyDelta({ sequence: 2, stat, upserts: [], removed: ['b', 'c'] })
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('.full-task-item')).toHaveLength(2)
     wrapper.unmount()

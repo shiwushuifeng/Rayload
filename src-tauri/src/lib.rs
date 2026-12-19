@@ -325,6 +325,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Database failures must not prevent the window from opening.
     let database = std::sync::Arc::new(database::Database::unavailable());
     app.manage(database::DatabaseState(std::sync::Arc::clone(&database)));
+    let web_transfer = std::sync::Arc::new(services::web_transfer::WebTransferState::default());
+    app.manage(std::sync::Arc::clone(&web_transfer));
+    app.manage(commands::RemoteWebClientState::default());
     #[cfg(feature = "plugin_engine")]
     {
         let lan_auth = services::lan_api::init_auth(handle);
@@ -332,13 +335,16 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &lan_auth,
         )));
         let lan_name = lan_auth.device_name();
-        services::lan_api::spawn(
+        let lan_port = services::lan_api::read_lan_port(handle);
+        let lan_server = services::lan_api::spawn(
             handle,
             std::sync::Arc::clone(&aria2_state.0),
             lan_auth,
             database,
+            std::sync::Arc::clone(&web_transfer),
         );
-        lan_discovery::spawn(lan_client::API_PORT, lan_name);
+        app.manage(lan_server);
+        lan_discovery::spawn(lan_port, lan_name);
     }
     app.manage(aria2_state);
 
@@ -353,6 +359,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(services::bt_blocklist::BtPeerBlocklistServiceState::new());
     app.manage(commands::bt_blocklist::BtPeerBlocklistUpdateState::new());
     app.manage(services::http_api::HttpApiState::new());
+    app.manage(commands::LanPairJobState::new());
     app.manage(services::downloads::Handoffs::default());
     app.manage(commands::DownloadPreviewState::default());
     #[cfg(target_os = "linux")]
@@ -836,6 +843,10 @@ pub fn run() {
             commands::apply_update,
             commands::cancel_update,
             commands::build_info,
+            commands::lan_probe,
+            commands::lan_pair_start,
+            commands::lan_pair_status,
+            commands::lan_pair_cancel,
             commands::lan_pair,
             commands::lan_pair_discovered,
             commands::lan_pair_requests,
@@ -853,12 +864,25 @@ pub fn run() {
             commands::lan_remote_checksum,
             commands::lan_credentials,
             commands::lan_set_credentials,
+            commands::lan_set_port,
             commands::lan_set_device_name,
             commands::lan_rename_device,
             commands::lan_set_device_note,
             commands::lan_pairing_info,
             commands::lan_scan,
             commands::lan_discovered,
+            commands::web_transfer_status,
+            commands::web_transfer_set_enabled,
+            commands::web_transfer_refresh_code,
+            commands::web_transfer_revoke_sessions,
+            commands::web_transfer_list_files,
+            commands::web_transfer_import_files,
+            commands::web_transfer_delete_received,
+            commands::web_transfer_remote_connect,
+            commands::web_transfer_remote_files,
+            commands::web_transfer_remote_upload,
+            commands::web_transfer_remote_download,
+            commands::web_transfer_remote_disconnect,
             commands::plugin_list,
             commands::plugin_inspect_import,
             commands::plugin_inspect_import_bytes,
@@ -1092,6 +1116,12 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(handle_run_event);
 }
+
+// Tauri links this resource only into binaries. Library tests also import
+// TaskDialogIndirect and need the same Common Controls v6 manifest.
+#[cfg(all(test, windows, target_env = "msvc"))]
+#[link(name = "resource")]
+extern "C" {}
 
 #[cfg(test)]
 mod tests {

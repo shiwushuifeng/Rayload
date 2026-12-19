@@ -31,6 +31,7 @@ import type { Aria2Task, AppConfig, TaskDeletionOptions } from '@shared/types'
 
 interface TaskActionsDeps {
   taskStore: {
+    fetchTaskStatus?: (gid: string) => Promise<Aria2Task>
     pauseTask: (task: Aria2Task) => Promise<unknown>
     resumeTask: (task: Aria2Task) => Promise<unknown>
     finishSharing: (task: Aria2Task) => Promise<unknown>
@@ -94,7 +95,17 @@ export function useTaskActions(deps: TaskActionsDeps) {
       })
   }
 
-  function handleRetryTask(task: Aria2Task) {
+  async function withSources(task: Aria2Task) {
+    if (!task.listProjection || !taskStore.fetchTaskStatus) return task
+    try {
+      return await taskStore.fetchTaskStatus(task.gid)
+    } catch (error) {
+      logger.debug('TaskView.sources', error)
+      return task
+    }
+  }
+  async function handleRetryTask(task: Aria2Task) {
+    if (task.listProjection) task = await withSources(task)
     const taskName = getTaskName(task, { defaultName: 'Unknown' })
     if (!canRestart(task)) {
       message.warning(t('task.restart-not-available'))
@@ -109,7 +120,8 @@ export function useTaskActions(deps: TaskActionsDeps) {
       })
   }
 
-  function handleRedownloadTask(task: Aria2Task) {
+  async function handleRedownloadTask(task: Aria2Task) {
+    if (task.listProjection) task = await withSources(task)
     const taskName = getTaskName(task, { defaultName: 'Unknown' })
     if (!canRestart(task)) {
       message.warning(t('task.restart-not-available'))
@@ -205,6 +217,7 @@ export function useTaskActions(deps: TaskActionsDeps) {
   const handleDeleteRecord = handleDeleteTask
 
   async function handleCopyLink(task: Aria2Task) {
+    if (task.listProjection) task = await withSources(task)
     const uri = getTaskUri(task).trim()
     if (!uri) {
       message.warning(t('task.copy-link-unavailable'))

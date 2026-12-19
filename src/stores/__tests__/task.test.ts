@@ -942,6 +942,107 @@ describe('TaskStore', () => {
     })
   })
 
+  it('merges deltas and resyncs a gap once', async () => {
+    const { stat } = await mockApi.refreshTasks()
+    store.applyFull({ sequence: 1, stat, tasks: [makeMockTask('a'), makeMockTask('b')] })
+    store.applyDelta({ sequence: 2, stat, removed: ['a'], upserts: [makeMockTask('c'), makeMockTask('b', 'complete')] })
+    expect(store.taskList.map((t) => t.gid)).toEqual(['c'])
+    mockApi.refreshTasks.mockClear()
+    for (const sequence of [4, 5]) store.applyDelta({ sequence, stat, removed: [], upserts: [] })
+    expect(mockApi.refreshTasks).toHaveBeenCalledTimes(1)
+  })
+  it('rejects stale details', () => {
+    store.showTaskDetail(makeMockTask('a'))
+    store.showTaskDetail(makeMockTask('b'))
+    for (const [gid, sequence] of [
+      ['b', 3],
+      ['b', 2],
+      ['a', 4],
+    ] as const)
+      store.applyDetail({ sequence, task: makeMockTask(gid, 'active', { bitfield: String(sequence) }) })
+    expect(store.currentTaskItem?.bitfield).toBe('3')
+    store.hideTaskDetail()
+    expect(store.currentTaskDetail).toBeNull()
+  })
+  it('measures pump payloads', async () => {
+    const { stat } = await mockApi.refreshTasks()
+    store.currentList = 'all'
+    const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length
+    for (const count of [0, 1, 20]) {
+      const tasks = Array.from({ length: 1000 + count }, (_, i) =>
+        makeMockTask(String(i), i < 1000 ? 'complete' : 'active', {
+          files: [
+            {
+              index: '1',
+              path: '/Download/file' + i,
+              length: '1000',
+              completedLength: '500',
+              selected: 'true',
+              uris: [{ uri: 'https://example.org/file' + i, status: 'used' }],
+            },
+          ],
+        }),
+      )
+      const bt = {
+        ...tasks[0],
+        gid: 'bt',
+        numPieces: '20000',
+        bitfield: 'a'.repeat(5000),
+        bittorrent: { info: { name: 'BT' } },
+      }
+      tasks.push(bt)
+      const old: number[] = []
+      for (let i = 0; i < 60; i++) {
+        const decoded: Aria2Task[] = JSON.parse(JSON.stringify(tasks))
+        const start = performance.now()
+        store.applySnapshot(decoded)
+        old.push(performance.now() - start)
+      }
+      const samples: number[][] = []
+      const projected = tasks.map(({ bitfield: _bitfield, files, ...row }) => ({
+        ...row,
+        files: files.map(({ index, path, length, completedLength, selected }) => ({
+          index,
+          path,
+          length,
+          completedLength,
+          selected,
+        })),
+      }))
+      store.applyFull({ sequence: count * 100 + 1, stat, tasks: projected })
+      let size = 0
+      for (let i = 0; i < 60; i++) {
+        const payload = {
+          sequence: count * 100 + i + 2,
+          stat,
+          upserts: projected.slice(1000, 1000 + count).map((row) => ({ ...row, completedLength: String(i) })),
+          removed: [],
+        }
+        const start = performance.now()
+        const wire = JSON.stringify(payload)
+        const decoded: typeof payload = JSON.parse(wire)
+        const apply = performance.now()
+        store.applyDelta(decoded)
+        samples.push([performance.now() - apply, apply - start])
+        size = bytes(payload)
+      }
+      expect(size).toBeLessThanOrEqual(count ? 32768 : 2048)
+      expect(bytes(bt)).toBeLessThanOrEqual(262144)
+      const p95 = (k: number) => samples.map((s) => s[k]).sort((a, b) => a - b)[56]
+      ;(await import('node:process')).stdout.write(
+        JSON.stringify({
+          count,
+          size,
+          previousApply: old.sort((a, b) => a - b)[56],
+          before: bytes({ tasks, stat }),
+          cold: bytes({ tasks: projected, stat, sequence: 1 }),
+          detail: bytes({ task: bt, sequence: 1, peers: [] }),
+          apply: p95(0),
+          codec: p95(1),
+        }) + '\n',
+      )
+    }
+  })
   describe('snapshot reactivity optimization', () => {
     it('exposes checkedGidSet and resubmittingGidSet for O(1) lookups', () => {
       store.setChecked('gid1', true)

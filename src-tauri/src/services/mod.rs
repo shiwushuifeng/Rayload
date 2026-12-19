@@ -35,6 +35,7 @@ pub mod power;
 pub mod pump;
 pub mod speed;
 pub mod stat;
+pub mod web_transfer;
 
 use crate::engine::{non_hot_reloadable_keys, supported_engine_keys};
 use crate::error::AppError;

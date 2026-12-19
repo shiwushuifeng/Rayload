@@ -426,6 +426,7 @@ export function hydrateAppConfig(saved?: Partial<AppConfig> | null): HydratedApp
   merged.taskSort = normalizeTaskSort(input?.taskSort ?? merged.taskSort, repairs)
 
   normalizeScalarValues(record, repairs)
+  merged.aiDownloadEnabled = input?.aiDownloadEnabled === true
   normalizeSecrets(merged, input, repairs)
   normalizeFileCategories(merged, repairs)
   normalizeUserAgentConfig(merged, repairs)

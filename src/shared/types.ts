@@ -257,6 +257,7 @@ export interface Aria2Media {
 }
 
 export interface Aria2Task {
+  listProjection?: boolean
   /** Present when the task runs on a paired LAN device instead of this one. */
   remote?: {
     deviceId: string
@@ -313,7 +314,25 @@ export interface Aria2GlobalStat {
 }
 
 /** One engine read published by the native pump (`tasks:snapshot`). */
+export type TaskListRow = Omit<Aria2Task, 'files' | 'bitfield'> & { files: Omit<Aria2File, 'uris'>[] }
+export interface TaskDetail {
+  sequence: number
+  task: Aria2Task
+  peers?: Aria2Peer[]
+}
+export interface TaskDelta {
+  sequence: number
+  stat: Aria2GlobalStat
+  upserts: TaskListRow[]
+  removed: string[]
+}
+export interface TaskListSnapshot {
+  sequence?: number
+  stat: Aria2GlobalStat
+  tasks: TaskListRow[]
+}
 export interface TaskSnapshot {
+  sequence?: number
   stat: Aria2GlobalStat
   tasks: Aria2Task[]
 }
@@ -535,6 +554,7 @@ export interface AppConfig {
   btPeerIdPrefix: string
   btBlocklistScope: BtBlocklistScope
   btDhtEnabled: boolean
+  aiDownloadEnabled: boolean
   /** Off refuses magnet links and torrents everywhere. */
   bittorrentEnabled: boolean
   btPeerExchangeEnabled: boolean
@@ -942,10 +962,10 @@ export interface ResumeEligibleResult {
 /** Aria2 JSON-RPC client API surface consumed by the task store. */
 export interface TaskApi {
   retryMedia: (gid: string) => Promise<string>
-  /** Names the task whose details are open, so snapshots carry all its files. */
+  /** Selects the full task streamed on task:detail. */
   setDetailedTask?: (gid: string | null) => Promise<void>
   fetchTaskList: (params: { type: string; limit?: number }) => Promise<Aria2Task[]>
-  refreshTasks: () => Promise<TaskSnapshot>
+  refreshTasks: () => Promise<TaskListSnapshot>
   fetchTaskItem: (params: { gid: string }) => Promise<Aria2Task>
   fetchTaskItemWithPeers: (params: { gid: string }) => Promise<Aria2Task & { peers: Aria2Peer[] }>
   fetchActiveTaskList: () => Promise<Aria2Task[]>

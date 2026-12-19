@@ -7,14 +7,14 @@ Rayload 的终极愿景是：**打造 Android 平台上最纯粹、极速、可�
 - [x] **v1.0.2**：视觉重构（长列表/两行卡片/挂机模式/悬浮球贴边/移除无效设置）。
 - [x] **v1.0.3**：进阶交互与权限（首次启动向导、App 内检查更新、Cookie 导入、哈希校验、多选批量操作）。
 - [x] **v1.0.4**：多端互联与扩展（双向局域网配对、远程任务、JSON 插件沙箱、`ray` CLI、F-Droid 发行准备）。
-- [ ] **v1.0.5**：Android 原生悬浮球（系统级悬浮球、虚拟列表与 IPC 性能优化）、Web 文件互传（浏览器/设备间传文件）；局域网**连接向导**（见 `docs/LAN_WIZARD_PLAN.md`）。
+- [ ] **v1.0.5**：Android 原生悬浮球、Web 文件互传、局域网**连接向导**（见 `docs/LAN_WIZARD_PLAN.md`）、**AI 下载**（beta.7：自然语言查找任意可下载资源、可指定软件源、本地检测）、IPC 性能优化（beta.8）。剩余执行方案见 `docs/V1.0.5_PLAN.md`。
 - [ ] **v1.0.6**：SMB 下载目标（优先走独立文件管理器 Rayload Files 的 SAF 目标；Files 未就绪时用 smbj 原生实现）。
 - [x] **v1.0.6**：CLI 命令行版（已提前随 v1.0.4 交付：YAML、守护进程、systemd、任务控制）。
 - [ ] **v1.0.7**：Rayload-Video 独立版（内置 ffmpeg，支持网页视频解析）。
 - [ ] **v1.0.8**：主题商店（支持下载自定义皮肤和配色）。
 - [ ] **v1.0.9**：视觉大一统（全局设计系统规范落地）。
 - [ ] **v1.1.0**：插件生态（JSON 插件市场、规则分享与签名校验；运行时沙箱已随 v1.0.4 交付）。
-- [ ] **v1.1.1**：AI 智能助手（自然语言搜索资源并安全推送到引擎）。
+- [ ] **v1.1.1**：AI 智能助手扩展（任务诊断与高级对话；基础资源搜索与下载已提前到 v1.0.5）。
 
 ## 📜 历史里程碑 (Milestones)
 
@@ -30,7 +30,8 @@ Rayload 的终极愿景是：**打造 Android 平台上最纯粹、极速、可�
 
 - [ ] 引入 GitHub Actions 自动化构建，实现“打 Tag 即自动编译、签名并发布 Release”。
 - [ ] 优化 WebView 启动性能，减少首屏白屏时间（探索 `startUpWebView` API）。
-- [ ] 解决大量数据传输时的 IPC 序列化瓶颈（改用自定义协议）。
+- [x] IPC Phase A (beta.8) — projected task lists, deltas and on-demand details. [Local measurements](docs/V1.0.5_PERFORMANCE.md).
+- [ ] IPC Phase B — custom transport, deferred pending device measurements.
 - [ ] 配置 ABI Splits，针对不同手机架构打包更小的独立 APK。
 - [ ] 完善内存泄漏监控与 JS 线程性能优化。
 

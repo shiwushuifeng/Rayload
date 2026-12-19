@@ -16,6 +16,7 @@ export interface GeneralForm {
   sidebarTaskCounts: boolean
   iecSizeUnits: boolean
   systemTitleBar: boolean
+  aiDownloadEnabled: boolean
   autoCheckUpdate: boolean
   autoCheckUpdateInterval: number
   updateChannel: AppConfig['updateChannel']
@@ -74,6 +75,7 @@ export function buildGeneralForm(config: AppConfig): GeneralForm {
     sidebarTaskCounts: config.sidebarTaskCounts,
     iecSizeUnits: config.iecSizeUnits,
     systemTitleBar: config.systemTitleBar,
+    aiDownloadEnabled: config.aiDownloadEnabled,
     autoCheckUpdate: config.autoCheckUpdate,
     autoCheckUpdateInterval: config.autoCheckUpdateInterval,
     updateChannel: config.updateChannel,

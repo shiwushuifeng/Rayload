@@ -116,7 +116,7 @@ export async function resolveUnresolvedItems(batch: BatchItem[], t: (key: string
     unresolved.map((item) => {
       // Torrents dropped on the floating window arrive with their content.
       if (item.payload !== item.source) return inspectResolvedTorrent(item, t)
-      return isRemoteTorrentSource(item.source)
+      return /^https?:\/\//i.test(item.source)
         ? resolveRemoteFileItem(item, t, downloadProxy)
         : resolveFileItem(item, t)
     }),
@@ -124,7 +124,7 @@ export async function resolveUnresolvedItems(batch: BatchItem[], t: (key: string
 }
 
 export async function retryTorrentInspection(item: BatchItem, t: (key: string) => string, downloadProxy?: string) {
-  if (isRemoteTorrentSource(item.source)) {
+  if (/^https?:\/\//i.test(item.source)) {
     await resolveRemoteFileItem(item, t, downloadProxy)
   } else {
     await resolveFileItem(item, t)

@@ -4,6 +4,7 @@ const { preferenceLabelWidth } = usePreferenceLabelWidth()
  * @fileoverview General preference tab: system info, language, how downloads arrive (browser
  * extension, clipboard), notifications, update, appearance, startup & tray, default programs.
  */
+import AiSettings from './AiSettings.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePreferenceStore } from '@/stores/preference'
@@ -407,6 +408,10 @@ onMounted(async () => {
         size="small"
         class="form-preference"
       >
+        <NFormItem v-if="isAndroid" :label="t('ai.title')">
+          <NSwitch v-model:value="form.aiDownloadEnabled" style="min-height: 44px" />
+        </NFormItem>
+        <AiSettings v-if="isAndroid && form.aiDownloadEnabled" />
         <NFormItem :label="t('about.app-version')">
           <NSpace :size="8" align="center">
             <MTooltip>

@@ -8,6 +8,7 @@ import {
   InformationCircleOutline,
   StatsChartOutline,
   SunnyOutline,
+  SwapHorizontalOutline,
   TrashOutline,
   WifiOutline,
 } from '@vicons/ionicons5'
@@ -23,6 +24,7 @@ const items = computed(() => [
   { key: 'keep-awake' as const, label: t('navigation.keep-awake'), icon: SunnyOutline },
   { key: 'statistics' as const, label: t('navigation.statistics'), icon: StatsChartOutline },
   { key: 'lan-devices' as const, label: t('navigation.lan-devices'), icon: WifiOutline },
+  { key: 'web-transfer' as const, label: t('navigation.web-transfer'), icon: SwapHorizontalOutline },
   { key: 'plugins' as const, label: t('navigation.plugins'), icon: ExtensionPuzzleOutline },
   { key: 'trash' as const, label: t('navigation.trash'), icon: TrashOutline },
   { key: 'about' as const, label: t('navigation.about'), icon: InformationCircleOutline },

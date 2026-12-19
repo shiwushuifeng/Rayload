@@ -208,7 +208,10 @@ mod tests {
 
     #[test]
     fn android_cache_target_is_a_real_sandbox_path() {
+        #[cfg(unix)]
         let root = Path::new("/data/user/0/dev.aninsomniacy.rayburst/cache");
+        #[cfg(windows)]
+        let root = Path::new("C:/data/user/0/dev.aninsomniacy.rayburst/cache");
         let target = resource_cache_path(root, "data/bt-peer-blocklist.txt").unwrap();
 
         assert_eq!(target, root.join("data").join("bt-peer-blocklist.txt"));

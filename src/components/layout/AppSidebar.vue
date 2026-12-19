@@ -11,6 +11,7 @@ import {
   SettingsOutline,
   StatsChartOutline,
   SunnyOutline,
+  SwapHorizontalOutline,
   TrashOutline,
   WifiOutline,
 } from '@vicons/ionicons5'
@@ -48,8 +49,10 @@ const aboutVisible = computed(() => !props.compact || isItemVisible('about'))
 const keepAwakeVisible = computed(() => !props.compact || isItemVisible('keep-awake'))
 const statisticsVisible = computed(() => !props.compact || isItemVisible('statistics'))
 const isLanDevices = computed(() => route.name === 'lan-devices')
+const isWebTransfer = computed(() => route.name === 'web-transfer')
 const isPlugins = computed(() => route.name === 'plugins')
 const lanVisible = computed(() => buildInfo.info.lan && (!props.compact || isItemVisible('lan-devices')))
+const webTransferVisible = computed(() => buildInfo.info.lan && (!props.compact || isItemVisible('web-transfer')))
 const pluginsVisible = computed(() => !props.compact || isItemVisible('plugins'))
 
 function showAbout(): void {
@@ -127,6 +130,22 @@ function enterKeepAwake(): void {
           </RouterLink>
         </template>
         {{ t('navigation.lan-devices') }}
+      </MTooltip>
+      <MTooltip v-if="webTransferVisible" placement="right" :disabled="props.compact">
+        <template #trigger>
+          <RouterLink
+            :to="{ name: 'web-transfer' }"
+            class="sidebar-item"
+            :class="{ active: isWebTransfer }"
+            :aria-label="t('navigation.web-transfer')"
+            :aria-current="isWebTransfer ? 'page' : undefined"
+            @click="triggerHaptic"
+          >
+            <NIcon :size="18" aria-hidden="true"><SwapHorizontalOutline /></NIcon>
+            <span class="sidebar-label">{{ t('navigation.web-transfer') }}</span>
+          </RouterLink>
+        </template>
+        {{ t('navigation.web-transfer') }}
       </MTooltip>
       <MTooltip v-if="pluginsVisible" placement="right" :disabled="props.compact">
         <template #trigger>

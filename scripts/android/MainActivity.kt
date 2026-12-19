@@ -345,7 +345,15 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private val aiDownloads by lazy { AiDownloads(applicationContext) }
+
   private inner class NativeBridge {
+    @JavascriptInterface
+    fun startAiRequest(raw: String): String = aiDownloads.start(raw)
+
+    @JavascriptInterface
+    fun pollAiRequest(id: String): String = aiDownloads.poll(id)
+
     @JavascriptInterface
     fun lightTap() {
       activeWebView?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
@@ -411,6 +419,20 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun requestLocalNetworkPermission() {
       runOnUiThread { this@MainActivity.requestLocalNetworkPermission() }
+    }
+
+    @JavascriptInterface
+    fun openAppSettings(): Boolean {
+      return try {
+        val intent = Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runOnUiThread { startActivity(intent) }
+        true
+      } catch (_: Throwable) {
+        false
+      }
     }
 
     @JavascriptInterface

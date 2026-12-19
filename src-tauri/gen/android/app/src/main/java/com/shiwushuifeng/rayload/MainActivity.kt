@@ -345,7 +345,15 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private val aiDownloads by lazy { AiDownloads(applicationContext) }
+
   private inner class NativeBridge {
+    @JavascriptInterface
+    fun startAiRequest(raw: String): String = aiDownloads.start(raw)
+
+    @JavascriptInterface
+    fun pollAiRequest(id: String): String = aiDownloads.poll(id)
+
     @JavascriptInterface
     fun lightTap() {
       activeWebView?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)

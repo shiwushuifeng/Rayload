@@ -18,6 +18,11 @@ const router = createRouter({
           component: () => import('@/views/LanDevicesView.vue'),
         },
         {
+          path: '/web-transfer',
+          name: 'web-transfer',
+          component: () => import('@/views/WebTransferView.vue'),
+        },
+        {
           path: '/plugins',
           name: 'plugins',
           component: () => import('@/views/PluginsView.vue'),

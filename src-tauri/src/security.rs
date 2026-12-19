@@ -304,12 +304,21 @@ pub fn running_as_root() -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    const SYSTEM_DIR: &str = "/etc";
+    #[cfg(windows)]
+    const SYSTEM_DIR: &str = "C:/Windows";
+
     #[test]
     fn root_and_system_paths_are_sensitive() {
         assert!(is_sensitive_path(Path::new("/")));
-        assert!(is_sensitive_path(Path::new("/etc")));
-        assert!(is_sensitive_path(Path::new("/etc/rayload/downloads")));
+        let system = Path::new(SYSTEM_DIR);
+        assert!(is_sensitive_path(system));
+        assert!(is_sensitive_path(&system.join("rayload/downloads")));
+        #[cfg(unix)]
         assert!(is_sensitive_path(Path::new("/usr/local/share/rayload")));
+        #[cfg(windows)]
+        assert!(is_sensitive_path(Path::new("C:/Program Files/Rayload")));
         assert!(!is_sensitive_path(Path::new("/home/alice/downloads")));
         assert!(!is_sensitive_path(Path::new("/srv/rayload")));
     }
@@ -335,7 +344,7 @@ mod tests {
             rpc_port: 6800,
             lan_username: "",
             lan_password: "",
-            download_dir: Path::new("/etc"),
+            download_dir: Path::new(SYSTEM_DIR),
             is_root: true,
         };
         let checks = audit(&settings);

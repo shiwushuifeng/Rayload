@@ -44,6 +44,7 @@ async function setup(path: string) {
       { path: '/statistics', name: 'statistics', component: page },
       { path: '/plugins', name: 'plugins', component: page },
       { path: '/lan', name: 'lan-devices', component: page },
+      { path: '/web-transfer', name: 'web-transfer', component: page },
       { path: '/task/:status', name: 'task', component: page },
       {
         path: '/preference',
@@ -123,6 +124,7 @@ describe('unified navigation', () => {
     const router = await setup('/task/progress')
     const wrapper = mount(AppSidebar, { props: { compact: true }, global: { plugins: [router] } })
     expect(wrapper.get('a[href="/lan"]').attributes('aria-label')).toBe('navigation.lan-devices')
+    expect(wrapper.get('a[href="/web-transfer"]').attributes('aria-label')).toBe('navigation.web-transfer')
     wrapper.unmount()
     setItemVisible('lan-devices', false)
   })

@@ -117,8 +117,23 @@ if (!manifest.includes('FloatOrbService')) {
   )
 }
 
+if (!manifest.includes('<queries>'))
+  manifest = manifest.replace(
+    '    <application',
+    `    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <application`,
+  )
 writeFileSync(manifestPath, manifest)
 
+copyFileSync(
+  resolve(import.meta.dirname, 'android/AiDownloads.kt'),
+  activityPath.replace('MainActivity.kt', 'AiDownloads.kt'),
+)
 if (!existsSync(activityPath)) {
   copyFileSync(resolve(import.meta.dirname, 'android/MainActivity.kt'), activityPath)
 }

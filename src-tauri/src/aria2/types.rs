@@ -7,14 +7,14 @@
 use serde::{Deserialize, Serialize};
 
 /// URI entry within an aria2 file descriptor.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aria2FileUri {
     pub uri: String,
     pub status: String,
 }
 
 /// Single file within an aria2 download task.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aria2File {
     pub index: String,
@@ -29,7 +29,7 @@ pub struct Aria2File {
 }
 
 /// BitTorrent metadata attached to a task when the download is a torrent.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aria2BtInfo {
     #[serde(default)]
     pub info: Option<Aria2BtName>,
@@ -90,7 +90,7 @@ pub struct Aria2BtInfo {
 }
 
 /// Structured BitTorrent operation error emitted independently from task state.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aria2BtError {
     pub code: String,
@@ -105,13 +105,13 @@ pub struct Aria2BtError {
 }
 
 /// Name sub-object within `Aria2BtInfo.info`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aria2BtName {
     pub name: String,
 }
 
 /// ED2K metadata attached to a task when the download is an ED2K file link or search request.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aria2Ed2kInfo {
     #[serde(default)]
@@ -169,7 +169,7 @@ pub struct Aria2Ed2kInfo {
 }
 
 /// Native media counters use milliseconds, bytes, and decimal strings.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aria2Media {
     pub state: String,
@@ -187,7 +187,7 @@ pub struct Aria2Media {
     pub error_code: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aria2MediaTrack {
     pub id: String,
     pub r#type: String,
@@ -205,7 +205,7 @@ pub struct Aria2MediaTrack {
 /// tellWaiting, or tellStopped.
 ///
 /// All numeric values are strings per the aria2 JSON-RPC protocol.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Aria2Task {
     #[serde(default)]

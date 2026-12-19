@@ -3,6 +3,29 @@
 All notable changes to the independent Rayload Android port are documented in
 this file.
 
+## v1.0.5-beta.7 - 2026-12-19
+
+预发布。合并 beta.5 之后的全部改动：局域网连接向导、Web 文件互传、IPC 增量事件与首次下载悬浮球引导、AI 下载，以及触控热区与非用户可见修复。
+
+### Added
+
+- Added the LAN connection wizard (`LanConnectWizard.vue`) with local readiness checks, LAN discovery / QR / manual address tabs, pre-pair fingerprint verification, a 90-second remote confirmation wait, retry and diagnostic states, and an optional test task on completion.
+- Added Web File Transfer: an in-app `WebTransferView` workbench, browser-to-device chunked uploads (2 MiB chunks, pause/resume/retry), device-to-browser streaming downloads with `Range`, an 8-digit one-time pairing code, memory-only `HttpOnly` sessions, and shared server binding on port 6767 with the LAN API.
+- Added the AI download workflow: exact and description-based search, confirmation card, local detection, OpenAI-compatible and Claude Messages providers, HTTPS JSON and GitHub Releases resource sources with Bearer auth, a preset Rayload GitHub source, Android Keystore + AES-GCM encrypted API keys, and 27-locale copy.
+- Added the first-download floating orb guide and the split task IPC events `tasks:snapshot`, `tasks:delta` and `task:detail`.
+
+### Changed
+
+- Task snapshot and delta events replace full task-list payloads: idle task-list pushes shrink from about 682 KB to 147 B, and the 20-active-task case from about 696 KB to about 7 KB; BT detail events use a dedicated detail payload.
+- Compact task action buttons now meet the 44 px minimum touch target.
+- The onboarding Android permission welcome shows the AI download switch (off by default) and the "我要下载 Rayload" example.
+
+### Fixed
+
+- Fixed the AI download prompt presets to describe the three-field `method param:type` format and stopped AI description generation from overwriting an entered title or moving focus.
+- Fixed the AI search candidate download click handler so Vite parses the generated build, and fixed the Web transfer route compilation and task file-list borrow issues.
+- Fixed the optional LAN client address extraction on Axum 0.8 and the Windows test binary resource import so the workspace test suite can start and run.
+
 ## v1.0.5-beta.5 - 2026-12-16
 
 预发布。修复手势取消、Android 返回键、虚拟列表拖拽和跨弹窗并发交互中的边界问题，并统一继续任务的反馈。

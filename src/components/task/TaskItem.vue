@@ -220,13 +220,10 @@ const contentDraggable = computed(
   >
     <div class="task-body" :draggable="contentDraggable" @dragstart="dragTaskContent(task, $event)">
       <div class="task-primary">
-        <span
-          class="file-type-icon"
-          :class="`file-type-icon--${fileIcon.tone}`"
-          data-task-drag-handle
-          aria-hidden="true"
-        >
-          <NIcon :size="18"><component :is="fileIcon.icon" /></NIcon>
+        <span class="task-drag-handle" data-task-drag-handle aria-hidden="true">
+          <span class="file-type-icon" :class="`file-type-icon--${fileIcon.tone}`">
+            <NIcon :size="18"><component :is="fileIcon.icon" /></NIcon>
+          </span>
         </span>
         <div class="task-heading">
           <span v-if="task.remote" class="remote-badge">{{
@@ -385,15 +382,31 @@ const contentDraggable = computed(
   align-items: start;
   min-width: 0;
 }
-.file-type-icon {
+.task-drag-handle {
   display: grid;
   width: 36px;
   height: 36px;
   place-items: center;
   align-self: center;
+}
+.file-type-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
   border-radius: 10px;
   color: var(--m3-primary);
   background: color-mix(in srgb, var(--m3-primary) 12%, var(--m3-surface-container));
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .task-primary {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    column-gap: 6px;
+  }
+  .task-drag-handle {
+    width: 44px;
+    height: 44px;
+  }
 }
 .file-type-icon--video {
   color: var(--m3-tertiary);

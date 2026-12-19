@@ -40,11 +40,11 @@ pub async fn aria2_fetch_task_list(
 #[tauri::command]
 pub async fn tasks_refresh(
     pump: State<'_, std::sync::Arc<crate::services::pump::Pump>>,
-) -> Result<crate::services::pump::Snapshot, AppError> {
-    Ok((*pump.refresh().await?).clone())
+) -> Result<tauri::ipc::Response, AppError> {
+    Ok(tauri::ipc::Response::new(pump.refresh().await?.encoded()?))
 }
 
-/// Keeps the whole file list of the task whose details are open in snapshots.
+/// Selects the full task streamed separately from the list.
 #[tauri::command]
 pub fn tasks_set_detailed(
     pump: State<'_, std::sync::Arc<crate::services::pump::Pump>>,

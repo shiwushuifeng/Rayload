@@ -3,6 +3,8 @@
 export type AndroidPermissionStatus = 'granted' | 'denied' | 'unavailable'
 
 interface RayloadNativeBridge {
+  startAiRequest?(raw: string): string
+  pollAiRequest?(id: string): string
   lightTap(): void
   chooseDirectory(): void
   shareFile(path: string): boolean
@@ -15,6 +17,7 @@ interface RayloadNativeBridge {
   requestNotificationPermission(): void
   localNetworkPermissionStatus(): string
   requestLocalNetworkPermission(): void
+  openAppSettings?(): boolean
   batteryOptimizationStatus(): string
   requestBatteryOptimizationExemption(): void
   installPermissionStatus(): string
@@ -111,6 +114,14 @@ export function readAndroidLocalNetworkPermissionStatus(): AndroidPermissionStat
 
 export function requestAndroidLocalNetworkPermission(): void {
   getRayloadNativeBridge()?.requestLocalNetworkPermission()
+}
+
+export function openAndroidAppSettings(): boolean {
+  try {
+    return Boolean(getRayloadNativeBridge()?.openAppSettings?.())
+  } catch {
+    return false
+  }
 }
 
 export function requestAndroidBatteryOptimizationExemption(): void {

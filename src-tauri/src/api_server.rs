@@ -17,7 +17,9 @@ use axum::{
     body::{to_bytes, Body},
     extract::{ConnectInfo, Path as UrlPath, State},
     http::{
-        header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE},
+        header::{
+            ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+        },
         HeaderMap, HeaderValue, Request, StatusCode,
     },
     middleware::{self, Next},
@@ -29,7 +31,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, Socket, Type};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::api_auth::{
     fingerprint_of, AuthService, PairingRequestView, PendingPairData, ARCH_HEADER, DEVICE_HEADER,
@@ -165,6 +167,14 @@ pub struct HandoffFile {
     pub length: u64,
 }
 
+#[derive(Debug, Clone)]
+pub struct WebCompletedFile {
+    pub gid: String,
+    pub path: PathBuf,
+    pub filename: String,
+    pub size: u64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskChecksum {
@@ -220,6 +230,10 @@ pub trait Backend: Send + Sync + 'static {
     fn forget_device(&self, _device_id: &str) -> BackendFuture<()> {
         Box::pin(async { Ok(()) })
     }
+    /// Lists completed single-file tasks eligible for Web file transfer.
+    fn completed_single_files(&self) -> BackendFuture<Vec<WebCompletedFile>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 #[derive(Clone)]
@@ -229,6 +243,14 @@ struct AppState {
 }
 
 pub fn router(backend: Arc<dyn Backend>, auth: Arc<AuthService>) -> Router {
+    router_with_web(backend, auth, None)
+}
+
+pub fn router_with_web(
+    backend: Arc<dyn Backend>,
+    auth: Arc<AuthService>,
+    web: Option<Arc<crate::services::web_transfer::WebTransferState>>,
+) -> Router {
     let state = AppState { backend, auth };
     let protected = Router::new()
         .route("/api/v1/status", get(device_status))
@@ -245,11 +267,16 @@ pub fn router(backend: Arc<dyn Backend>, auth: Arc<AuthService>) -> Router {
         .route("/api/v1/tasks/{gid}/checksum", get(task_checksum))
         .route("/api/v1/tasks/{gid}/{action}", post(task_action))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
-    Router::new()
+    let base = Router::new()
         .route("/api/v1/ping", get(ping))
         .route("/api/v1/pair/redeem", post(redeem))
         .merge(protected)
-        .with_state(state)
+        .with_state(state);
+    if let Some(web_state) = web {
+        base.merge(crate::services::web_transfer::routes::router(web_state))
+    } else {
+        base
+    }
 }
 
 pub async fn serve(
@@ -257,12 +284,30 @@ pub async fn serve(
     backend: Arc<dyn Backend>,
     auth: Arc<AuthService>,
 ) -> std::io::Result<()> {
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    serve_with_shutdown(listener, backend, auth, None, rx).await
+}
+
+pub async fn serve_with_shutdown(
+    listener: tokio::net::TcpListener,
+    backend: Arc<dyn Backend>,
+    auth: Arc<AuthService>,
+    web: Option<Arc<crate::services::web_transfer::WebTransferState>>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<()> {
     let address = listener.local_addr()?;
     log::info!(target: "lan_api", "lan_api_listening on {address}");
     axum::serve(
         listener,
-        router(backend, auth).into_make_service_with_connect_info::<SocketAddr>(),
+        router_with_web(backend, auth, web).into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(async move {
+        while !*shutdown.borrow() {
+            if shutdown.changed().await.is_err() {
+                break;
+            }
+        }
+    })
     .await
 }
 
@@ -609,50 +654,140 @@ async fn task_status(State(state): State<AppState>, UrlPath(gid): UrlPath<String
     }
 }
 
-async fn task_file(State(state): State<AppState>, UrlPath(gid): UrlPath<String>) -> Response {
+async fn task_file(
+    State(state): State<AppState>,
+    UrlPath(gid): UrlPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let range = headers.get(RANGE).and_then(|value| value.to_str().ok());
     match state.backend.task_file(gid).await {
-        Ok(file) => stream_task_file(file).await,
+        Ok(file) => stream_file(&file.path, &file.filename, file.length, range).await,
         Err(error) => backend_error(error),
     }
 }
 
+fn parse_byte_range(header: &str, total_len: u64) -> Result<(u64, u64), ()> {
+    let spec = header.trim().strip_prefix("bytes=").ok_or(())?;
+    if spec.contains(',') || total_len == 0 {
+        return Err(());
+    }
+    let (start_str, end_str) = spec.split_once('-').ok_or(())?;
+    let start_str = start_str.trim();
+    let end_str = end_str.trim();
+    if start_str.is_empty() {
+        let suffix: u64 = end_str.parse().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Ok((start, total_len - 1));
+    }
+    let start: u64 = start_str.parse().map_err(|_| ())?;
+    if start >= total_len {
+        return Err(());
+    }
+    let end = if end_str.is_empty() {
+        total_len - 1
+    } else {
+        let parsed: u64 = end_str.parse().map_err(|_| ())?;
+        if parsed < start {
+            return Err(());
+        }
+        parsed.min(total_len - 1)
+    };
+    Ok((start, end))
+}
+
 /// Streams the file in chunks so multi-gigabyte downloads never sit in memory.
-/// shortcut: no byte-range resume, add ranges if interrupted transfers must resume.
-async fn stream_task_file(file: HandoffFile) -> Response {
-    let handle = match tokio::fs::File::open(&file.path).await {
+/// Supports single-range HTTP `Range` requests for resumable downloads.
+pub async fn stream_file(
+    path: &std::path::Path,
+    filename: &str,
+    length: u64,
+    range_header: Option<&str>,
+) -> Response {
+    let mut handle = match tokio::fs::File::open(path).await {
         Ok(handle) => handle,
         Err(error) => return backend_error(format!("cannot open task file: {error}")),
     };
-    let body = stream::unfold(handle, |mut handle| async move {
-        let mut buffer = vec![0_u8; 64 * 1024];
+
+    let (status, start, end) = if let Some(raw_range) = range_header {
+        match parse_byte_range(raw_range, length) {
+            Ok((start, end)) => (StatusCode::PARTIAL_CONTENT, start, end),
+            Err(()) => {
+                let mut response = (StatusCode::RANGE_NOT_SATISFIABLE, Body::empty()).into_response();
+                let headers = response.headers_mut();
+                headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                if let Ok(value) = HeaderValue::from_str(&format!("bytes */{length}")) {
+                    headers.insert(CONTENT_RANGE, value);
+                }
+                return response;
+            }
+        }
+    } else {
+        (StatusCode::OK, 0, length.saturating_sub(1))
+    };
+
+    let remaining = if length == 0 {
+        0
+    } else {
+        if start > 0 {
+            if let Err(error) = handle.seek(std::io::SeekFrom::Start(start)).await {
+                return backend_error(format!("cannot seek task file: {error}"));
+            }
+        }
+        end - start + 1
+    };
+
+    let body = stream::unfold((handle, remaining), |(mut handle, left)| async move {
+        if left == 0 {
+            return None;
+        }
+        let chunk_size = (64 * 1024).min(left as usize);
+        let mut buffer = vec![0_u8; chunk_size];
         match handle.read(&mut buffer).await {
             Ok(0) => None,
             Ok(read) => {
                 buffer.truncate(read);
                 Some((
                     Ok::<_, std::io::Error>(axum::body::Bytes::from(buffer)),
-                    handle,
+                    (handle, left.saturating_sub(read as u64)),
                 ))
             }
-            Err(error) => Some((Err(error), handle)),
+            Err(error) => Some((Err(error), (handle, 0))),
         }
     });
-    let mut response = Body::from_stream(body).into_response();
+
+    let mut response = Response::builder()
+        .status(status)
+        .body(Body::from_stream(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
-    if let Ok(value) = HeaderValue::from_str(&file.length.to_string()) {
+    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(value) = HeaderValue::from_str(&remaining.to_string()) {
         headers.insert(CONTENT_LENGTH, value);
+    }
+    if status == StatusCode::PARTIAL_CONTENT {
+        if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{length}")) {
+            headers.insert(CONTENT_RANGE, value);
+        }
     }
     if let Ok(value) = HeaderValue::from_str(&format!(
         "attachment; filename*=UTF-8''{}",
-        urlencoding::encode(&file.filename)
+        urlencoding::encode(filename)
     )) {
         headers.insert(CONTENT_DISPOSITION, value);
     }
     response
+}
+
+#[cfg(test)]
+async fn stream_task_file(file: HandoffFile) -> Response {
+    stream_file(&file.path, &file.filename, file.length, None).await
 }
 
 async fn task_checksum(State(state): State<AppState>, UrlPath(gid): UrlPath<String>) -> Response {

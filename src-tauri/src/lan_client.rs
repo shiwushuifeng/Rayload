@@ -23,6 +23,63 @@ use crate::api_server::{HistoryStats, TaskChecksum};
 
 pub const API_PORT: u16 = 6767;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LanDiagnosticCode {
+    Ok,
+    InvalidAddress,
+    PermissionDenied,
+    SubnetMismatch,
+    PortUnreachable,
+    ServiceUnreachable,
+    ServiceNotConfigured,
+    InvalidCredentials,
+    FingerprintMismatch,
+    Rejected,
+    TimedOut,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanProbe {
+    pub address: String,
+    pub name: String,
+    pub arch: String,
+    pub device_id: String,
+    pub fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_address: Option<String>,
+    pub diagnostic: LanDiagnosticCode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedPeer {
+    pub base_address: String,
+    pub remote_id: String,
+    pub my_id: String,
+    pub name: String,
+    pub arch: String,
+    pub private_key_b64: String,
+    pub fingerprint: String,
+    pub inbound_id: String,
+    pub ticket: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairFailure {
+    pub diagnostic: LanDiagnosticCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for PairFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerView {
@@ -303,6 +360,407 @@ fn signed_headers(peer: &Peer, method: &str, path: &str, body: &[u8]) -> Result<
     Ok(headers)
 }
 
+fn classify_pair_http_error(status: u16, body: &str) -> PairFailure {
+    let message = error_message(body, status);
+    let diagnostic = match status {
+        401 if message.contains("LAN API credentials are not configured") => {
+            LanDiagnosticCode::ServiceNotConfigured
+        }
+        401 => LanDiagnosticCode::InvalidCredentials,
+        403 => LanDiagnosticCode::Rejected,
+        408 | 504 => LanDiagnosticCode::TimedOut,
+        _ => LanDiagnosticCode::ServiceUnreachable,
+    };
+    PairFailure {
+        diagnostic,
+        message,
+    }
+}
+
+fn empty_probe(address: String, diagnostic: LanDiagnosticCode, detail: Option<String>) -> LanProbe {
+    LanProbe {
+        address,
+        name: String::new(),
+        arch: String::new(),
+        device_id: String::new(),
+        fingerprint: String::new(),
+        local_address: None,
+        diagnostic,
+        detail,
+    }
+}
+
+/// Probes reachability, subnet alignment, peer identity and optional admin credentials.
+pub async fn probe(address: &str, username: Option<&str>, password: Option<&str>) -> LanProbe {
+    let interfaces = crate::lan_discovery::local_interfaces();
+    probe_with_interfaces(address, username, password, &interfaces).await
+}
+
+async fn probe_with_interfaces(
+    address: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+    interfaces: &[crate::lan_discovery::LocalInterface],
+) -> LanProbe {
+    let trimmed = address.trim();
+    if trimmed.is_empty() {
+        return empty_probe(
+            String::new(),
+            LanDiagnosticCode::InvalidAddress,
+            Some("address is empty".into()),
+        );
+    }
+    let base = base_url(trimmed);
+    let Ok(parsed) = url::Url::parse(&base) else {
+        return empty_probe(
+            base,
+            LanDiagnosticCode::InvalidAddress,
+            Some("address could not be parsed".into()),
+        );
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return empty_probe(
+            base,
+            LanDiagnosticCode::InvalidAddress,
+            Some("unsupported URL scheme".into()),
+        );
+    }
+    let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) else {
+        return empty_probe(
+            base,
+            LanDiagnosticCode::InvalidAddress,
+            Some("address has no host".into()),
+        );
+    };
+    let port = parsed.port_or_known_default().unwrap_or(API_PORT);
+    let connect_host = host.trim_start_matches('[').trim_end_matches(']');
+
+    let mut local_address = None;
+    let mut subnet_mismatch = false;
+    if let Ok(ipv4) = connect_host.parse::<std::net::Ipv4Addr>() {
+        if !ipv4.is_loopback() {
+            let has_v4_mask = interfaces
+                .iter()
+                .any(|iface| matches!(iface.ip, std::net::IpAddr::V4(_)) && iface.ipv4_netmask.is_some());
+            if let Some(local) = crate::lan_discovery::matching_local_ipv4(ipv4, interfaces) {
+                local_address = Some(local.to_string());
+            } else if has_v4_mask {
+                subnet_mismatch = true;
+            }
+        }
+    }
+
+    match tokio::time::timeout(
+        Duration::from_millis(1500),
+        tokio::net::TcpStream::connect((connect_host, port)),
+    )
+    .await
+    {
+        Ok(Ok(_stream)) => {}
+        Ok(Err(error)) => {
+            let diagnostic = if subnet_mismatch {
+                LanDiagnosticCode::SubnetMismatch
+            } else {
+                LanDiagnosticCode::PortUnreachable
+            };
+            let mut result = empty_probe(base, diagnostic, Some(error.to_string()));
+            result.local_address = local_address;
+            return result;
+        }
+        Err(_) => {
+            let diagnostic = if subnet_mismatch {
+                LanDiagnosticCode::SubnetMismatch
+            } else {
+                LanDiagnosticCode::PortUnreachable
+            };
+            let mut result = empty_probe(base, diagnostic, Some("TCP connection timed out".into()));
+            result.local_address = local_address;
+            return result;
+        }
+    }
+
+    let ping_response = send_with_fallback(&base, Duration::from_secs(4), |http| {
+        http.get(format!("{base}/api/v1/ping"))
+    })
+    .await;
+    let ping_response = match ping_response {
+        Ok(response) => response,
+        Err(error) => {
+            let mut result = empty_probe(base, LanDiagnosticCode::ServiceUnreachable, Some(error));
+            result.local_address = local_address;
+            return result;
+        }
+    };
+    if !ping_response.status().is_success() {
+        let status = ping_response.status().as_u16();
+        let mut result = empty_probe(
+            base,
+            LanDiagnosticCode::ServiceUnreachable,
+            Some(format!("ping returned HTTP {status}")),
+        );
+        result.local_address = local_address;
+        return result;
+    }
+    let Ok(ping) = ping_response.json::<serde_json::Value>().await else {
+        let mut result = empty_probe(
+            base,
+            LanDiagnosticCode::ServiceUnreachable,
+            Some("device returned an invalid ping".into()),
+        );
+        result.local_address = local_address;
+        return result;
+    };
+
+    let name = ping["name"].as_str().unwrap_or(connect_host).to_string();
+    let arch = ping["arch"].as_str().unwrap_or_default().to_string();
+    let device_id = ping["deviceId"].as_str().unwrap_or_default().to_string();
+    let fingerprint = ping["fingerprint"].as_str().unwrap_or_default().to_string();
+
+    let mut result = LanProbe {
+        address: base.clone(),
+        name,
+        arch,
+        device_id,
+        fingerprint,
+        local_address,
+        diagnostic: LanDiagnosticCode::Ok,
+        detail: None,
+    };
+
+    if let (Some(user), Some(pass)) = (
+        username.map(str::trim).filter(|value| !value.is_empty()),
+        password.filter(|value| !value.is_empty()),
+    ) {
+        let auth_response = send_with_fallback(&base, Duration::from_secs(4), |http| {
+            http.get(format!("{base}/api/v1/status"))
+                .basic_auth(user, Some(pass))
+        })
+        .await;
+        match auth_response {
+            Ok(response) => {
+                let status = response.status();
+                if !status.is_success() {
+                    let body = response.text().await.unwrap_or_default();
+                    let failure = classify_pair_http_error(status.as_u16(), &body);
+                    result.diagnostic = failure.diagnostic;
+                    result.detail = Some(failure.message);
+                }
+            }
+            Err(error) => {
+                result.diagnostic = LanDiagnosticCode::ServiceUnreachable;
+                result.detail = Some(error);
+            }
+        }
+    }
+
+    result
+}
+
+/// Phase 1 of pairing: validates ping, sends `/api/v1/pair`, and verifies the
+/// peer fingerprint without writing `peers.json`.
+pub async fn pair_request(
+    address: &str,
+    username: &str,
+    password: &str,
+    self_name: &str,
+    ticket: &str,
+    identity: &str,
+    expected_fingerprint: Option<&str>,
+) -> Result<PreparedPeer, PairFailure> {
+    let base = base_url(address);
+    let ping_response = send_with_fallback(&base, Duration::from_secs(4), |http| {
+        http.get(format!("{base}/api/v1/ping"))
+    })
+    .await
+    .map_err(|error| PairFailure {
+        diagnostic: LanDiagnosticCode::ServiceUnreachable,
+        message: format!("device did not answer: {error}"),
+    })?;
+    let ping: serde_json::Value = ping_response.json().await.map_err(|error| PairFailure {
+        diagnostic: LanDiagnosticCode::ServiceUnreachable,
+        message: format!("device returned an invalid ping: {error}"),
+    })?;
+    let name = ping["name"].as_str().unwrap_or(address).to_string();
+
+    let key = SigningKey::generate(&mut OsRng);
+    let my_id = uuid::Uuid::new_v4().to_string();
+    let public_key = STANDARD.encode(key.verifying_key().to_bytes());
+    // The receiver shows a 90s approval prompt, so allow a small buffer on top.
+    let request_timeout = Duration::from_secs(95);
+    let direct = http_client(true).map_err(|message| PairFailure {
+        diagnostic: LanDiagnosticCode::ServiceUnreachable,
+        message,
+    })?;
+    let response = match direct
+        .post(format!("{base}/api/v1/pair"))
+        .basic_auth(username, Some(password))
+        .header("x-rayload-device", &my_id)
+        .header("x-rayload-name", self_name)
+        .header("x-rayload-public-key", &public_key)
+        .header("x-rayload-identity", identity)
+        .header("x-rayload-arch", std::env::consts::ARCH)
+        .header("x-rayload-ticket", ticket)
+        .timeout(request_timeout)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(direct_error) if direct_error.is_timeout() => {
+            return Err(PairFailure {
+                diagnostic: LanDiagnosticCode::TimedOut,
+                message: direct_error.to_string(),
+            });
+        }
+        Err(direct_error) => {
+            let proxied = http_client(false).map_err(|message| PairFailure {
+                diagnostic: LanDiagnosticCode::ServiceUnreachable,
+                message,
+            })?;
+            proxied
+                .post(format!("{base}/api/v1/pair"))
+                .basic_auth(username, Some(password))
+                .header("x-rayload-device", &my_id)
+                .header("x-rayload-name", self_name)
+                .header("x-rayload-public-key", &public_key)
+                .header("x-rayload-identity", identity)
+                .header("x-rayload-arch", std::env::consts::ARCH)
+                .header("x-rayload-ticket", ticket)
+                .timeout(request_timeout)
+                .send()
+                .await
+                .map_err(|proxy_error| PairFailure {
+                    diagnostic: if proxy_error.is_timeout() {
+                        LanDiagnosticCode::TimedOut
+                    } else {
+                        LanDiagnosticCode::ServiceUnreachable
+                    },
+                    message: format!(
+                        "{base}: direct failed ({direct_error}); proxy failed ({proxy_error})"
+                    ),
+                })?
+        }
+    };
+    let status = response.status();
+    let body = response.text().await.map_err(|error| PairFailure {
+        diagnostic: LanDiagnosticCode::ServiceUnreachable,
+        message: error.to_string(),
+    })?;
+    if !status.is_success() {
+        return Err(classify_pair_http_error(status.as_u16(), &body));
+    }
+    let value: serde_json::Value = serde_json::from_str(&body).map_err(|error| PairFailure {
+        diagnostic: LanDiagnosticCode::ServiceUnreachable,
+        message: error.to_string(),
+    })?;
+    let fingerprint = value["fingerprint"]
+        .as_str()
+        .ok_or_else(|| PairFailure {
+            diagnostic: LanDiagnosticCode::ServiceUnreachable,
+            message: "device did not return a fingerprint".into(),
+        })?
+        .to_string();
+    if let Some(expected) = expected_fingerprint.filter(|value| !value.is_empty()) {
+        if expected != fingerprint {
+            return Err(PairFailure {
+                diagnostic: LanDiagnosticCode::FingerprintMismatch,
+                message: "paired device reported a different fingerprint".into(),
+            });
+        }
+    }
+    // Newer hosts publish a stable id on ping; older ones omit it, so keep the
+    // id this device registered under.
+    let remote_id = ping["deviceId"].as_str().unwrap_or(&my_id).to_string();
+    // Id the peer signs its own requests with; only newer hosts report it.
+    let inbound_id = value["deviceId"].as_str().unwrap_or_default().to_string();
+    let arch = ping["arch"].as_str().unwrap_or_default().to_string();
+
+    Ok(PreparedPeer {
+        base_address: base,
+        remote_id,
+        my_id,
+        name,
+        arch,
+        private_key_b64: STANDARD.encode(key.to_bytes()),
+        fingerprint,
+        inbound_id,
+        ticket: ticket.to_string(),
+    })
+}
+
+/// Phase 2 of pairing: persists a completed `PreparedPeer` into `peers.json`.
+pub fn commit_peer(path: &Path, prepared: PreparedPeer) -> Result<PairResult, String> {
+    let mut store = load(path);
+    store
+        .peers
+        .retain(|peer| peer.address != prepared.base_address);
+    if let Some(index) = store
+        .peers
+        .iter()
+        .position(|peer| peer.fingerprint == prepared.fingerprint)
+    {
+        let previous = store.peers[index].id.clone();
+        {
+            let record = &mut store.peers[index];
+            record.id = prepared.remote_id.clone();
+            record.name = prepared.name.clone();
+            record.arch = prepared.arch.clone();
+            record.address = prepared.base_address.clone();
+            record.private_key = prepared.private_key_b64.clone();
+            record.my_id = prepared.my_id.clone();
+            record.pending = true;
+            record.paired_at = unix_now();
+            // Older hosts omit `deviceId`; keep whatever we already knew.
+            if !prepared.inbound_id.is_empty() {
+                record.inbound_id = prepared.inbound_id.clone();
+            }
+            record.ticket = prepared.ticket.clone();
+        }
+        let mut dropped = Vec::new();
+        let mut kept = Vec::with_capacity(store.peers.len());
+        for peer in std::mem::take(&mut store.peers) {
+            if peer.id == prepared.remote_id {
+                kept.push(peer);
+            } else if peer.fingerprint == prepared.fingerprint {
+                dropped.push(peer.id);
+            } else {
+                kept.push(peer);
+            }
+        }
+        store.peers = kept;
+        for task in store.tasks.iter_mut() {
+            if task.device_id == previous || dropped.contains(&task.device_id) {
+                task.device_id = prepared.remote_id.clone();
+            }
+        }
+        save(path, &store)?;
+        return Ok(PairResult {
+            id: prepared.remote_id,
+            name: prepared.name,
+            fingerprint: prepared.fingerprint,
+        });
+    }
+    store.peers.push(Peer {
+        id: prepared.remote_id.clone(),
+        my_id: prepared.my_id,
+        name: prepared.name.clone(),
+        note: String::new(),
+        arch: prepared.arch,
+        address: prepared.base_address,
+        private_key: prepared.private_key_b64,
+        fingerprint: prepared.fingerprint.clone(),
+        paired_at: unix_now(),
+        pending: true,
+        inbound_id: prepared.inbound_id,
+        ticket: prepared.ticket,
+    });
+    save(path, &store)?;
+    Ok(PairResult {
+        id: prepared.remote_id,
+        name: prepared.name,
+        fingerprint: prepared.fingerprint,
+    })
+}
+
 /// Pairs with a remote Rayload device. The returned fingerprint must be shown
 /// to the user before the device is trusted.
 pub async fn pair(
@@ -314,118 +772,10 @@ pub async fn pair(
     ticket: &str,
     identity: &str,
 ) -> Result<PairResult, String> {
-    let base = base_url(address);
-    let ping: serde_json::Value = send_with_fallback(&base, Duration::from_secs(4), |http| {
-        http.get(format!("{base}/api/v1/ping"))
-    })
-    .await
-    .map_err(|error| format!("device did not answer: {error}"))?
-    .json()
-    .await
-    .map_err(|error| format!("device returned an invalid ping: {error}"))?;
-    let name = ping["name"].as_str().unwrap_or(address).to_string();
-
-    let key = SigningKey::generate(&mut OsRng);
-    let my_id = uuid::Uuid::new_v4().to_string();
-    let public_key = STANDARD.encode(key.verifying_key().to_bytes());
-    // The receiver shows an approval prompt, so allow the full decision window.
-    let response = send_with_fallback(&base, Duration::from_secs(120), |http| {
-        http.post(format!("{base}/api/v1/pair"))
-            .basic_auth(username, Some(password))
-            .header("x-rayload-device", &my_id)
-            .header("x-rayload-name", self_name)
-            .header("x-rayload-public-key", &public_key)
-            .header("x-rayload-identity", identity)
-            .header("x-rayload-arch", std::env::consts::ARCH)
-            .header("x-rayload-ticket", ticket)
-    })
-    .await?;
-    let status = response.status();
-    let body = response.text().await.map_err(|error| error.to_string())?;
-    if !status.is_success() {
-        return Err(error_message(&body, status.as_u16()));
-    }
-    let value: serde_json::Value =
-        serde_json::from_str(&body).map_err(|error| error.to_string())?;
-    let fingerprint = value["fingerprint"]
-        .as_str()
-        .ok_or("device did not return a fingerprint")?
-        .to_string();
-    // Newer hosts publish a stable id on ping; older ones omit it, so keep the
-    // id this device registered under.
-    let remote_id = ping["deviceId"].as_str().unwrap_or(&my_id).to_string();
-    // Id the peer signs its own requests with; only newer hosts report it.
-    let inbound_id = value["deviceId"].as_str().unwrap_or_default().to_string();
-    let arch = ping["arch"].as_str().unwrap_or_default().to_string();
-
-    let mut store = load(path);
-    store.peers.retain(|peer| peer.address != base);
-    if let Some(index) = store
-        .peers
-        .iter()
-        .position(|peer| peer.fingerprint == fingerprint)
-    {
-        let previous = store.peers[index].id.clone();
-        {
-            let record = &mut store.peers[index];
-            record.id = remote_id.clone();
-            record.name = name.clone();
-            record.arch = arch.clone();
-            record.address = base.clone();
-            record.private_key = STANDARD.encode(key.to_bytes());
-            record.my_id = my_id.clone();
-            record.pending = true;
-            record.paired_at = unix_now();
-            // Older hosts omit `deviceId`; keep whatever we already knew.
-            if !inbound_id.is_empty() {
-                record.inbound_id = inbound_id.clone();
-            }
-            record.ticket = ticket.to_string();
-        }
-        let mut dropped = Vec::new();
-        let mut kept = Vec::with_capacity(store.peers.len());
-        for peer in std::mem::take(&mut store.peers) {
-            if peer.id == remote_id {
-                kept.push(peer);
-            } else if peer.fingerprint == fingerprint {
-                dropped.push(peer.id);
-            } else {
-                kept.push(peer);
-            }
-        }
-        store.peers = kept;
-        for task in store.tasks.iter_mut() {
-            if task.device_id == previous || dropped.contains(&task.device_id) {
-                task.device_id = remote_id.clone();
-            }
-        }
-        save(path, &store)?;
-        return Ok(PairResult {
-            id: remote_id,
-            name,
-            fingerprint,
-        });
-    }
-    store.peers.push(Peer {
-        id: remote_id.clone(),
-        my_id,
-        name: name.clone(),
-        note: String::new(),
-        arch,
-        address: base,
-        private_key: STANDARD.encode(key.to_bytes()),
-        fingerprint: fingerprint.clone(),
-        paired_at: unix_now(),
-        pending: true,
-        inbound_id,
-        ticket: ticket.to_string(),
-    });
-    save(path, &store)?;
-    Ok(PairResult {
-        id: remote_id,
-        name,
-        fingerprint,
-    })
+    let prepared = pair_request(address, username, password, self_name, ticket, identity, None)
+        .await
+        .map_err(|failure| failure.message)?;
+    commit_peer(path, prepared)
 }
 
 /// Finishes an approved incoming pairing. The initiator's key is registered
@@ -1426,5 +1776,95 @@ mod tests {
             .await
             .unwrap();
         let _ = (address_a, host_b);
+    }
+
+    #[test]
+    fn pair_http_error_classification_maps_diagnostics() {
+        assert_eq!(
+            classify_pair_http_error(401, r#"{"error":"LAN API credentials are not configured"}"#)
+                .diagnostic,
+            LanDiagnosticCode::ServiceNotConfigured
+        );
+        assert_eq!(
+            classify_pair_http_error(401, r#"{"error":"invalid username or password"}"#)
+                .diagnostic,
+            LanDiagnosticCode::InvalidCredentials
+        );
+        assert_eq!(
+            classify_pair_http_error(403, r#"{"error":"pairing request was not approved"}"#)
+                .diagnostic,
+            LanDiagnosticCode::Rejected
+        );
+        assert_eq!(
+            classify_pair_http_error(504, "gateway timeout").diagnostic,
+            LanDiagnosticCode::TimedOut
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_classifies_invalid_address_and_subnet_mismatch() {
+        let empty = probe_with_interfaces("", None, None, &[]).await;
+        assert_eq!(empty.diagnostic, LanDiagnosticCode::InvalidAddress);
+
+        let iface = vec![crate::lan_discovery::LocalInterface {
+            ip: std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 10, 5)),
+            ipv4_netmask: Some(std::net::Ipv4Addr::new(255, 255, 255, 0)),
+        }];
+        // A broadcast destination cannot accept a TCP connection. A random
+        // off-subnet host may actually be reachable through a gateway.
+        let mismatched = probe_with_interfaces("255.255.255.255:65530", None, None, &iface).await;
+        assert_eq!(mismatched.diagnostic, LanDiagnosticCode::SubnetMismatch);
+
+        let same_subnet = probe_with_interfaces("127.0.0.1:65530", None, None, &iface).await;
+        assert_eq!(same_subnet.diagnostic, LanDiagnosticCode::PortUnreachable);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_and_pair_request_detect_credentials_and_fingerprint_mismatch() {
+        let directory = std::env::temp_dir().join(format!(
+            "rayload-probe-pair-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = directory.join("host.json");
+        let (address, auth, host) = spawn_host(directory.join("peer.json"), "Peer Host").await;
+        let (local_address, local_auth, _local) = spawn_host(store.clone(), "Local").await;
+        *host.reverse_address.lock().unwrap() = Some(local_address);
+
+        let ok_ping = probe(&address, None, None).await;
+        assert_eq!(ok_ping.diagnostic, LanDiagnosticCode::Ok);
+        assert_eq!(ok_ping.name, "Peer Host");
+        assert_eq!(ok_ping.fingerprint, auth.fingerprint());
+
+        let bad_creds = probe(&address, Some("admin"), Some("wrong")).await;
+        assert_eq!(bad_creds.diagnostic, LanDiagnosticCode::InvalidCredentials);
+
+        let ok_creds = probe(&address, Some("admin"), Some("secret")).await;
+        assert_eq!(ok_creds.diagnostic, LanDiagnosticCode::Ok);
+
+        auth.set_credentials("", "");
+        let unconfigured = probe(&address, Some("admin"), Some("secret")).await;
+        assert_eq!(
+            unconfigured.diagnostic,
+            LanDiagnosticCode::ServiceNotConfigured
+        );
+
+        auth.set_credentials("admin", "secret");
+        let mismatch = pair_request(
+            &address,
+            "admin",
+            "secret",
+            "Local",
+            &local_auth.create_ticket(),
+            &local_auth.server_public_key(),
+            Some("00:11:22"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(mismatch.diagnostic, LanDiagnosticCode::FingerprintMismatch);
+        assert!(
+            !store.exists(),
+            "pair_request must not persist peers before commit_peer"
+        );
     }
 }

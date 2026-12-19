@@ -1,18 +1,72 @@
 //! Tauri commands for the LAN devices page.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_util::{stream, StreamExt};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 
-use crate::api_auth::PairingRequestView;
+use crate::api_auth::{AuthService, PairingRequestView};
 use crate::api_server::TaskChecksum;
 use crate::error::AppError;
-use crate::lan_client::{self, PairResult, PeerHistoryStats, PeerStatus, PeerView, RemoteTaskView};
+use crate::lan_client::{
+    self, LanDiagnosticCode, LanProbe, PairResult, PeerHistoryStats, PeerStatus, PeerView,
+    RemoteTaskView,
+};
 use crate::lan_discovery::DiscoveredPeer;
-use crate::services::lan_api::LanAuthState;
+use crate::services::lan_api::{LanApiServerState, LanAuthState};
+
+const PAIR_APPROVAL_WINDOW_SECS: u64 = 90;
+const FINISHED_JOB_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairJobPhase {
+    Pending,
+    Paired,
+    Rejected,
+    TimedOut,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairJobStatus {
+    pub job_id: String,
+    pub state: PairJobPhase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<LanDiagnosticCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<PairResult>,
+    pub remaining_secs: u64,
+}
+
+struct PairJobEntry {
+    ticket: String,
+    started_at: Instant,
+    finished_at: Option<Instant>,
+    status: PairJobStatus,
+    cancelled: Arc<AtomicBool>,
+    abort_handle: Option<tokio::task::AbortHandle>,
+}
+
+#[derive(Default)]
+pub struct LanPairJobState {
+    jobs: Arc<Mutex<HashMap<String, PairJobEntry>>>,
+}
+
+impl LanPairJobState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 fn store_path(app: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(app
@@ -21,6 +75,234 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, AppError> {
         .map_err(|error| AppError::Io(error.to_string()))?
         .join("lan")
         .join("peers.json"))
+}
+
+#[tauri::command]
+pub async fn lan_probe(
+    address: String,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<LanProbe, AppError> {
+    Ok(lan_client::probe(&address, username.as_deref(), password.as_deref()).await)
+}
+
+pub fn start_pair_job(
+    jobs: &LanPairJobState,
+    auth: Arc<AuthService>,
+    store_path: PathBuf,
+    address: String,
+    username: String,
+    password: String,
+    expected_fingerprint: Option<String>,
+) -> String {
+    let job_id = uuid::Uuid::new_v4().to_string();
+    let ticket = auth.create_ticket();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let jobs_map = Arc::clone(&jobs.jobs);
+
+    {
+        let mut guard = jobs_map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.retain(|_, entry| {
+            entry
+                .finished_at
+                .is_none_or(|finished| finished.elapsed() <= FINISHED_JOB_TTL)
+        });
+        guard.insert(
+            job_id.clone(),
+            PairJobEntry {
+                ticket: ticket.clone(),
+                started_at: Instant::now(),
+                finished_at: None,
+                status: PairJobStatus {
+                    job_id: job_id.clone(),
+                    state: PairJobPhase::Pending,
+                    diagnostic: None,
+                    detail: None,
+                    result: None,
+                    remaining_secs: PAIR_APPROVAL_WINDOW_SECS,
+                },
+                cancelled: Arc::clone(&cancelled),
+                abort_handle: None,
+            },
+        );
+    }
+
+    let task_job_id = job_id.clone();
+    let task_jobs = Arc::clone(&jobs.jobs);
+    let task_ticket = ticket;
+    let task_cancelled = cancelled;
+    let join_handle = tokio::spawn(async move {
+        let outcome = lan_client::pair_request(
+            &address,
+            &username,
+            &password,
+            &auth.device_name(),
+            &task_ticket,
+            &auth.server_public_key(),
+            expected_fingerprint.as_deref(),
+        )
+        .await;
+
+        let mut guard = task_jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_cancelled = task_cancelled.load(Ordering::SeqCst)
+            || guard
+                .get(&task_job_id)
+                .is_some_and(|entry| entry.status.state == PairJobPhase::Cancelled);
+        if is_cancelled {
+            auth.discard_ticket(&task_ticket);
+            if let Some(entry) = guard.get_mut(&task_job_id) {
+                entry.status.state = PairJobPhase::Cancelled;
+                entry.status.diagnostic = Some(LanDiagnosticCode::Cancelled);
+                entry.status.remaining_secs = 0;
+                entry.finished_at.get_or_insert_with(Instant::now);
+                entry.abort_handle = None;
+            }
+            return;
+        }
+
+        let Some(entry) = guard.get_mut(&task_job_id) else {
+            auth.discard_ticket(&task_ticket);
+            return;
+        };
+
+        match outcome {
+            Ok(prepared) => match lan_client::commit_peer(&store_path, prepared) {
+                Ok(result) => {
+                    entry.status.state = PairJobPhase::Paired;
+                    entry.status.diagnostic = Some(LanDiagnosticCode::Ok);
+                    entry.status.detail = None;
+                    entry.status.result = Some(result);
+                }
+                Err(error) => {
+                    auth.discard_ticket(&task_ticket);
+                    entry.status.state = PairJobPhase::Failed;
+                    entry.status.diagnostic = Some(LanDiagnosticCode::ServiceUnreachable);
+                    entry.status.detail = Some(error);
+                }
+            },
+            Err(failure) => {
+                auth.discard_ticket(&task_ticket);
+                entry.status.state = match failure.diagnostic {
+                    LanDiagnosticCode::Rejected => PairJobPhase::Rejected,
+                    LanDiagnosticCode::TimedOut => PairJobPhase::TimedOut,
+                    _ => PairJobPhase::Failed,
+                };
+                entry.status.diagnostic = Some(failure.diagnostic);
+                entry.status.detail = Some(failure.message);
+            }
+        }
+        entry.status.remaining_secs = 0;
+        entry.finished_at = Some(Instant::now());
+        entry.abort_handle = None;
+    });
+
+    let mut guard = jobs_map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(entry) = guard.get_mut(&job_id) {
+        if entry.status.state == PairJobPhase::Pending {
+            entry.abort_handle = Some(join_handle.abort_handle());
+        } else {
+            join_handle.abort();
+        }
+    }
+
+    job_id
+}
+
+pub fn get_pair_job_status(jobs: &LanPairJobState, job_id: &str) -> Result<PairJobStatus, String> {
+    let mut guard = jobs
+        .jobs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = guard
+        .get_mut(job_id)
+        .ok_or_else(|| "pairing job not found".to_string())?;
+    if entry.status.state == PairJobPhase::Pending {
+        entry.status.remaining_secs =
+            PAIR_APPROVAL_WINDOW_SECS.saturating_sub(entry.started_at.elapsed().as_secs());
+    } else {
+        entry.status.remaining_secs = 0;
+    }
+    Ok(entry.status.clone())
+}
+
+pub fn cancel_pair_job(
+    jobs: &LanPairJobState,
+    auth: &AuthService,
+    job_id: &str,
+) -> Result<(), String> {
+    let (ticket, abort_handle) = {
+        let mut guard = jobs
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(entry) = guard.get_mut(job_id) else {
+            return Ok(());
+        };
+        entry.cancelled.store(true, Ordering::SeqCst);
+        let abort_handle = entry.abort_handle.take();
+        let ticket = if entry.status.state == PairJobPhase::Pending {
+            entry.status.state = PairJobPhase::Cancelled;
+            entry.status.diagnostic = Some(LanDiagnosticCode::Cancelled);
+            entry.status.remaining_secs = 0;
+            entry.finished_at = Some(Instant::now());
+            Some(entry.ticket.clone())
+        } else {
+            None
+        };
+        (ticket, abort_handle)
+    };
+    if let Some(handle) = abort_handle {
+        handle.abort();
+    }
+    if let Some(ticket) = ticket {
+        auth.discard_ticket(&ticket);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn lan_pair_start(
+    app: AppHandle,
+    state: State<'_, LanAuthState>,
+    jobs: State<'_, LanPairJobState>,
+    address: String,
+    username: String,
+    password: String,
+    expected_fingerprint: Option<String>,
+) -> Result<String, AppError> {
+    let path = store_path(&app)?;
+    Ok(start_pair_job(
+        &jobs,
+        Arc::clone(&state.0),
+        path,
+        address,
+        username,
+        password,
+        expected_fingerprint,
+    ))
+}
+
+#[tauri::command]
+pub fn lan_pair_status(
+    jobs: State<'_, LanPairJobState>,
+    job_id: String,
+) -> Result<PairJobStatus, AppError> {
+    get_pair_job_status(&jobs, &job_id).map_err(AppError::Lan)
+}
+
+#[tauri::command]
+pub fn lan_pair_cancel(
+    state: State<'_, LanAuthState>,
+    jobs: State<'_, LanPairJobState>,
+    job_id: String,
+) -> Result<(), AppError> {
+    cancel_pair_job(&jobs, &state.0, &job_id).map_err(AppError::Lan)
 }
 
 #[tauri::command]
@@ -212,22 +494,38 @@ pub async fn lan_remote_checksum(
         .map_err(AppError::Lan)
 }
 
+pub fn current_lan_port(app: &AppHandle) -> u16 {
+    app.try_state::<Arc<LanApiServerState>>()
+        .map(|server| server.current_port())
+        .unwrap_or_else(|| crate::services::lan_api::read_lan_port(app))
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanCredentials {
     pub username: String,
     pub configured: bool,
     pub name: String,
+    pub port: u16,
 }
 
 #[tauri::command]
-pub fn lan_credentials(state: State<'_, LanAuthState>) -> LanCredentials {
+pub fn lan_credentials(app: AppHandle, state: State<'_, LanAuthState>) -> LanCredentials {
     let username = state.0.username();
     LanCredentials {
         configured: !username.is_empty() && state.0.is_configured(),
         username,
         name: state.0.device_name(),
+        port: current_lan_port(&app),
     }
+}
+
+#[tauri::command]
+pub async fn lan_set_port(app: AppHandle, port: u16) -> Result<u16, AppError> {
+    let server = app
+        .try_state::<Arc<LanApiServerState>>()
+        .ok_or_else(|| AppError::Lan("LAN server is not running".into()))?;
+    server.rebind(&app, port).await.map_err(AppError::Lan)
 }
 
 #[derive(serde::Serialize)]
@@ -243,20 +541,20 @@ pub struct LanPairingInfo {
 
 /// Connection details for the pairing QR. Only callers inside the app can ask.
 #[tauri::command]
-pub fn lan_pairing_info(state: State<'_, LanAuthState>) -> Result<LanPairingInfo, AppError> {
+pub fn lan_pairing_info(
+    app: AppHandle,
+    state: State<'_, LanAuthState>,
+) -> Result<LanPairingInfo, AppError> {
     let (username, password) = state
         .0
         .credentials()
         .ok_or_else(|| AppError::Lan("LAN credentials are not configured".into()))?;
+    let port = current_lan_port(&app);
     let addresses = crate::lan_discovery::local_addresses()
         .into_iter()
         .map(|address| match address {
-            std::net::IpAddr::V4(address) => {
-                format!("http://{address}:{}", crate::lan_client::API_PORT)
-            }
-            std::net::IpAddr::V6(address) => {
-                format!("http://[{address}]:{}", crate::lan_client::API_PORT)
-            }
+            std::net::IpAddr::V4(address) => format!("http://{address}:{port}"),
+            std::net::IpAddr::V6(address) => format!("http://[{address}]:{port}"),
         })
         .collect::<Vec<_>>();
     if addresses.is_empty() {
@@ -284,11 +582,21 @@ pub struct LanScanResult {
 /// Probes every host on each local IPv4 /24 for the public LAN ping endpoint.
 /// Only runs when the user taps Scan network, never from status polling.
 #[tauri::command]
-pub async fn lan_scan(state: State<'_, LanAuthState>) -> Result<Vec<LanScanResult>, AppError> {
-    scan_hosts(state.0.fingerprint()).await
+pub async fn lan_scan(
+    app: AppHandle,
+    state: State<'_, LanAuthState>,
+) -> Result<Vec<LanScanResult>, AppError> {
+    let mut ports = vec![current_lan_port(&app)];
+    if !ports.contains(&crate::lan_client::API_PORT) {
+        ports.push(crate::lan_client::API_PORT);
+    }
+    scan_hosts(state.0.fingerprint(), ports).await
 }
 
-async fn scan_hosts(own_fingerprint: String) -> Result<Vec<LanScanResult>, AppError> {
+async fn scan_hosts(
+    own_fingerprint: String,
+    ports: Vec<u16>,
+) -> Result<Vec<LanScanResult>, AppError> {
     // shortcut: IPv6 has no cheap /64 host scan; discovered or manual peers cover it.
     let prefixes = crate::lan_discovery::local_addresses()
         .into_iter()
@@ -308,13 +616,21 @@ async fn scan_hosts(own_fingerprint: String) -> Result<Vec<LanScanResult>, AppEr
         .map_err(|error| AppError::Lan(error.to_string()))?;
     let hosts = prefixes
         .into_iter()
-        .flat_map(|(a, b, c)| (1u8..=254).map(move |host| (a, b, c, host)))
+        .flat_map(|(a, b, c)| {
+            let ports = ports.clone();
+            (1u8..=254).flat_map(move |host| {
+                ports
+                    .clone()
+                    .into_iter()
+                    .map(move |port| (a, b, c, host, port))
+            })
+        })
         .collect::<Vec<_>>();
     let results = stream::iter(hosts)
-        .map(|(a, b, c, d)| {
+        .map(|(a, b, c, d, port)| {
             let client = client.clone();
             async move {
-                let address = format!("http://{a}.{b}.{c}.{d}:{}", crate::lan_client::API_PORT);
+                let address = format!("http://{a}.{b}.{c}.{d}:{port}");
                 let response = client
                     .get(format!("{address}/api/v1/ping"))
                     .send()
@@ -432,4 +748,159 @@ fn save_prefs<const N: usize>(
     store
         .save()
         .map_err(|error| AppError::Store(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api_auth::{AuthError, HEARTBEAT_TTL};
+    use crate::api_server::{
+        Backend, BackendFuture, DeviceStatus, HandoffRequest, HandoffResult, HandoffTask,
+        TaskAction,
+    };
+
+    struct SlowRejectHost {
+        approve: bool,
+        delay: Duration,
+        auth: Arc<AuthService>,
+    }
+
+    impl Backend for SlowRejectHost {
+        fn status(&self) -> BackendFuture<DeviceStatus> {
+            Box::pin(async {
+                Ok(DeviceStatus {
+                    download_speed: 0,
+                    active_tasks: 0,
+                })
+            })
+        }
+
+        fn handoff(&self, _request: HandoffRequest) -> BackendFuture<HandoffResult> {
+            Box::pin(async { Ok(HandoffResult { gid: "g1".into() }) })
+        }
+
+        fn task(&self, gid: String) -> BackendFuture<HandoffTask> {
+            Box::pin(async move {
+                Ok(HandoffTask {
+                    gid,
+                    ..Default::default()
+                })
+            })
+        }
+
+        fn task_action(&self, _gid: String, _action: TaskAction) -> BackendFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn requires_pair_approval(&self) -> bool {
+            true
+        }
+
+        fn notify_pair_request(&self, request: &PairingRequestView) {
+            let auth = Arc::clone(&self.auth);
+            let id = request.id.clone();
+            let approve = self.approve;
+            let delay = self.delay;
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                let _ = auth.resolve_pair(&id, approve);
+            });
+        }
+    }
+
+    async fn spawn_test_peer(approve: bool, delay: Duration) -> (String, Arc<AuthService>) {
+        let auth = Arc::new(AuthService::new("admin", "secret", HEARTBEAT_TTL));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let backend: Arc<dyn Backend> = Arc::new(SlowRejectHost {
+            approve,
+            delay,
+            auth: Arc::clone(&auth),
+        });
+        tokio::spawn(async move {
+            let _ = crate::api_server::serve(listener, backend, auth).await;
+        });
+        (
+            format!("http://{addr}"),
+            Arc::new(AuthService::new("admin", "secret", HEARTBEAT_TTL)),
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_pair_job_discards_ticket_and_skips_persisting_peer() {
+        let (address, local_auth) = spawn_test_peer(true, Duration::from_millis(500)).await;
+        let jobs = LanPairJobState::new();
+        let dir = std::env::temp_dir().join(format!("rayload-job-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join("peers.json");
+        let _ = std::fs::remove_file(&store_path);
+
+        let job_id = start_pair_job(
+            &jobs,
+            Arc::clone(&local_auth),
+            store_path.clone(),
+            address,
+            "admin".into(),
+            "secret".into(),
+            None,
+        );
+        let ticket = {
+            let guard = jobs.jobs.lock().unwrap();
+            guard.get(&job_id).unwrap().ticket.clone()
+        };
+
+        cancel_pair_job(&jobs, &local_auth, &job_id).unwrap();
+        let status = get_pair_job_status(&jobs, &job_id).unwrap();
+        assert_eq!(status.state, PairJobPhase::Cancelled);
+        assert_eq!(status.diagnostic, Some(LanDiagnosticCode::Cancelled));
+
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(
+            !store_path.exists(),
+            "cancelled job must never write peers.json"
+        );
+        assert_eq!(
+            local_auth.redeem_ticket(&ticket, "d1", "Peer", &[1u8; 32]),
+            Err(AuthError::BadTicket)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rejected_pair_job_discards_ticket_and_reports_rejected() {
+        let (address, local_auth) = spawn_test_peer(false, Duration::from_millis(20)).await;
+        let jobs = LanPairJobState::new();
+        let dir = std::env::temp_dir().join(format!("rayload-job-reject-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join("peers.json");
+        let _ = std::fs::remove_file(&store_path);
+
+        let job_id = start_pair_job(
+            &jobs,
+            Arc::clone(&local_auth),
+            store_path.clone(),
+            address,
+            "admin".into(),
+            "secret".into(),
+            None,
+        );
+        let ticket = {
+            let guard = jobs.jobs.lock().unwrap();
+            guard.get(&job_id).unwrap().ticket.clone()
+        };
+
+        for _ in 0..40 {
+            let status = get_pair_job_status(&jobs, &job_id).unwrap();
+            if status.state != PairJobPhase::Pending {
+                assert_eq!(status.state, PairJobPhase::Rejected);
+                assert_eq!(status.diagnostic, Some(LanDiagnosticCode::Rejected));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            local_auth.redeem_ticket(&ticket, "d1", "Peer", &[1u8; 32]),
+            Err(AuthError::BadTicket)
+        );
+        assert!(!store_path.exists());
+    }
 }

@@ -7,7 +7,7 @@ import type {
   Aria2RawGlobalStat,
   Aria2Task,
   HistoryRecord,
-  TaskSnapshot,
+  TaskListSnapshot,
   TaskStatus,
 } from '@shared/types'
 import type {
@@ -488,8 +488,30 @@ function rawStat(): Aria2RawGlobalStat {
   }
 }
 
-function snapshot(): TaskSnapshot {
-  return { stat: stat(), tasks: localTasks.map(currentTask) }
+let sequence = 0
+let detailed: string | null = null
+let previous = new Map<string, string>()
+function snapshot(): TaskListSnapshot {
+  const tasks = localTasks.map(currentTask).map(({ bitfield: _bitfield, files, bittorrent, ...task }) => {
+    const file = files.find((f) => f.selected === 'true') ?? files[0]
+    return {
+      ...task,
+      filesTotal: files.length > 1 ? files.length : undefined,
+      bittorrent: bittorrent ? { info: bittorrent.info, state: bittorrent.state } : undefined,
+      files: file
+        ? [
+            {
+              index: file.index,
+              path: file.path,
+              length: file.length,
+              completedLength: file.completedLength,
+              selected: file.selected,
+            },
+          ]
+        : [],
+    }
+  })
+  return { sequence: ++sequence, stat: stat(), tasks }
 }
 
 function findLocal(gid: string): LocalTask | undefined {
@@ -639,8 +661,12 @@ export function handleDemoCommand(cmd: string, payload?: unknown): unknown {
     case 'engine_recover_runtime_state':
     case 'engine_cancel':
       return { ...engine }
-    case 'tasks_refresh':
-      return snapshot()
+    case 'tasks_refresh': {
+      const full = snapshot()
+      previous = new Map(full.tasks.map((t) => [t.gid, JSON.stringify(t)]))
+      void emit('tasks:snapshot', full).catch(() => undefined)
+      return full
+    }
     case 'aria2_get_global_stat':
       return rawStat()
     case 'aria2_get_version':
@@ -745,6 +771,8 @@ export function handleDemoCommand(cmd: string, payload?: unknown): unknown {
     case 'tasks_find_duplicates':
       return []
     case 'tasks_set_detailed':
+      detailed = field<string>(payload, 'gid') ?? null
+      return null
     case 'aria2_change_global_option':
     case 'aria2_change_option':
     case 'aria2_select_bt_files':
@@ -987,6 +1015,14 @@ export function installDemoBackend(): void {
   }
   window.setInterval(() => {
     tick()
-    void emit('tasks:snapshot', snapshot()).catch(() => undefined)
-  }, 900)
+    const full = snapshot()
+    const next = new Map(full.tasks.map((t) => [t.gid, JSON.stringify(t)]))
+    const upserts = full.tasks.filter((t) => previous.get(t.gid) !== next.get(t.gid))
+    const removed = [...previous.keys()].filter((id) => !next.has(id))
+    if (sequence === 1) void emit('tasks:snapshot', full)
+    else void emit('tasks:delta', { sequence, stat: full.stat, upserts, removed })
+    previous = next
+    const item = detailed && findLocal(detailed)
+    if (item) void emit('task:detail', { sequence, task: currentTask(item) })
+  }, 500)
 }

@@ -577,7 +577,7 @@ function onAction(event: string) {
   transition: transform 0.2s ease-out;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) {
   .task-item-actions:not(.task-item-actions--compact) {
     --task-action-height: 44px;
     --task-action-padding-x: 6px;
@@ -590,6 +590,16 @@ function onAction(event: string) {
     justify-content: flex-end;
     overflow: visible;
     border-radius: var(--radius-lg);
+  }
+  .task-item-actions.task-item-actions--compact {
+    --task-action-height: 44px;
+    --task-action-padding-x: 0;
+    --task-action-item-margin: 0;
+    --task-action-icon-size: 15px;
+    --task-action-item-max-width: 44px;
+    --task-action-button-size: 44px;
+    max-width: 100%;
+    overflow: visible;
   }
 }
 </style>

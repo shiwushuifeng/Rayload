@@ -5,6 +5,7 @@
 //! an authenticated request before showing a peer as usable.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -46,28 +47,82 @@ pub fn current() -> Vec<DiscoveredPeer> {
     peers.iter().map(|entry| entry.peer.clone()).collect()
 }
 
+static API_PORT_OVERRIDE: AtomicU16 = AtomicU16::new(crate::lan_client::API_PORT);
+
+pub fn set_api_port(port: u16) {
+    API_PORT_OVERRIDE.store(port, Ordering::SeqCst);
+}
+
+pub fn current_api_port() -> u16 {
+    API_PORT_OVERRIDE.load(Ordering::SeqCst)
+}
+
 /// Starts the beacon listener once per process.
 pub fn spawn(api_port: u16, name: String) {
+    set_api_port(api_port);
     static STARTED: OnceLock<()> = OnceLock::new();
     if STARTED.set(()).is_err() {
         return;
     }
     std::thread::Builder::new()
         .name("rayload-lan-discovery".into())
-        .spawn(move || run(api_port, &name))
+        .spawn(move || run(&name))
         .ok();
+}
+
+/// Network interface address paired with an optional IPv4 subnet mask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalInterface {
+    pub ip: IpAddr,
+    pub ipv4_netmask: Option<Ipv4Addr>,
+}
+
+/// Every usable local interface, IPv4 first. Phones with Wi-Fi, VPN or a
+/// hotspot can have several addresses at once, so callers must not assume one.
+pub fn local_interfaces() -> Vec<LocalInterface> {
+    let mut interfaces = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| {
+            let ip = interface.ip();
+            if ip.is_loopback() || ip.is_unspecified() {
+                return None;
+            }
+            let ipv4_netmask = match interface.addr {
+                if_addrs::IfAddr::V4(v4) => Some(v4.netmask),
+                if_addrs::IfAddr::V6(_) => None,
+            };
+            Some(LocalInterface { ip, ipv4_netmask })
+        })
+        .collect::<Vec<_>>();
+    interfaces.sort_by_key(|item| (item.ip.is_ipv6(), item.ip.to_string()));
+    interfaces.dedup_by(|a, b| a.ip == b.ip && a.ipv4_netmask == b.ipv4_netmask);
+    interfaces
+}
+
+/// Returns the first local IPv4 address whose subnet mask matches `target`.
+pub fn matching_local_ipv4(target: Ipv4Addr, interfaces: &[LocalInterface]) -> Option<Ipv4Addr> {
+    let target_bits = u32::from(target);
+    interfaces.iter().find_map(|iface| match (iface.ip, iface.ipv4_netmask) {
+        (IpAddr::V4(local), Some(mask)) => {
+            let mask_bits = u32::from(mask);
+            if mask_bits != 0 && (u32::from(local) & mask_bits) == (target_bits & mask_bits) {
+                Some(local)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    })
 }
 
 /// Every usable local address, IPv4 first. Phones with Wi-Fi, VPN or a
 /// hotspot can have several addresses at once, so callers must not assume one.
 pub fn local_addresses() -> Vec<IpAddr> {
-    let mut addresses = if_addrs::get_if_addrs()
-        .unwrap_or_default()
+    let mut addresses = local_interfaces()
         .into_iter()
-        .map(|interface| interface.ip())
-        .filter(|address| !address.is_loopback() && !address.is_unspecified())
+        .map(|interface| interface.ip)
         .collect::<Vec<_>>();
-    addresses.sort_by_key(|address| (address.is_ipv6(), address.to_string()));
     addresses.dedup();
     addresses
 }
@@ -90,7 +145,7 @@ pub fn local_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
-fn run(api_port: u16, name: &str) {
+fn run(name: &str) {
     let Ok(socket) = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) else {
         log::warn!("lan_discovery: could not bind UDP {DISCOVERY_PORT}");
         return;
@@ -104,6 +159,7 @@ fn run(api_port: u16, name: &str) {
     let mut buffer = [0u8; 2048];
     loop {
         if last_beacon.elapsed() >= BEACON_INTERVAL {
+            let api_port = current_api_port();
             let addresses = local_addresses()
                 .into_iter()
                 .map(|ip| match ip {
@@ -194,5 +250,52 @@ fn run(api_port: u16, name: &str) {
             peer,
             seen: Instant::now(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv6Addr;
+
+    #[test]
+    fn matching_local_ipv4_checks_subnet_masks() {
+        let interfaces = vec![
+            LocalInterface {
+                ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+                ipv4_netmask: Some(Ipv4Addr::new(255, 255, 255, 0)),
+            },
+            LocalInterface {
+                ip: IpAddr::V4(Ipv4Addr::new(10, 20, 3, 4)),
+                ipv4_netmask: Some(Ipv4Addr::new(255, 255, 0, 0)),
+            },
+            LocalInterface {
+                ip: IpAddr::V6(Ipv6Addr::LOCALHOST),
+                ipv4_netmask: None,
+            },
+        ];
+
+        assert_eq!(
+            matching_local_ipv4(Ipv4Addr::new(192, 168, 1, 88), &interfaces),
+            Some(Ipv4Addr::new(192, 168, 1, 20))
+        );
+        assert_eq!(
+            matching_local_ipv4(Ipv4Addr::new(10, 20, 99, 1), &interfaces),
+            Some(Ipv4Addr::new(10, 20, 3, 4))
+        );
+        assert_eq!(
+            matching_local_ipv4(Ipv4Addr::new(192, 168, 2, 88), &interfaces),
+            None
+        );
+        assert_eq!(
+            matching_local_ipv4(
+                Ipv4Addr::new(192, 168, 1, 88),
+                &[LocalInterface {
+                    ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+                    ipv4_netmask: None,
+                }]
+            ),
+            None
+        );
     }
 }

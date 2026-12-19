@@ -87,6 +87,7 @@ const selectedColorScheme = ref(preferenceStore.config.colorScheme)
 const taskCardMode = ref(preferenceStore.config.taskCardMode)
 const maxConcurrent = ref<number | null>(preferenceStore.config.maxConcurrentDownloads)
 const maxConnections = ref<number | null>(preferenceStore.config.streamMaxConnections)
+const aiDownloadEnabled = ref(preferenceStore.config.aiDownloadEnabled)
 const bittorrentEnabled = ref(preferenceStore.config.bittorrentEnabled)
 const { visibility: navigationVisibility, setItemVisible } = useNavigationVisibility()
 const taskDestinations = useTaskDestinations()
@@ -291,6 +292,7 @@ async function finish(): Promise<void> {
       taskCardMode: taskCardMode.value,
       maxConcurrentDownloads: clampInteger(maxConcurrent.value, 6, 1, 100),
       streamMaxConnections: clampInteger(maxConnections.value, 16, 1, 256),
+      aiDownloadEnabled: aiDownloadEnabled.value,
       bittorrentEnabled: bittorrentEnabled.value,
       fileCategoryEnabled: autoArchiveEnabled.value,
       fileCategories: categories,
@@ -660,6 +662,13 @@ onMounted(() => {
                         <span>{{ t('onboarding.engine-bittorrent-hint') }}</span>
                       </div>
                       <NSwitch v-model:value="bittorrentEnabled" />
+                    </div>
+                    <div class="onboarding__row">
+                      <div class="onboarding__row-copy">
+                        <strong>{{ t('ai.title') }}</strong>
+                        <span>“{{ t('ai.example') }}” · {{ t('ai.hint') }}</span>
+                      </div>
+                      <NSwitch v-model:value="aiDownloadEnabled" style="min-height: 44px" />
                     </div>
                   </div>
                   <div class="onboarding__card">

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Rayload Web Transfer</title>
+    <link rel="stylesheet" href="/transfer/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true">R</span>
+          <div>
+            <h1 id="app-title">Rayload Web Transfer</h1>
+            <p id="app-subtitle" class="muted"></p>
+          </div>
+        </div>
+        <button id="logout-btn" class="btn btn--ghost hidden" type="button"></button>
+      </header>
+
+      <div id="security-banner" class="notice"></div>
+
+      <section id="auth-view" class="card">
+        <h2 id="auth-title"></h2>
+        <p id="auth-desc" class="muted"></p>
+        <form id="auth-form" class="auth-form">
+          <input
+            id="code-input"
+            class="input input--code"
+            type="text"
+            inputmode="text"
+            autocomplete="one-time-code"
+            maxlength="8"
+            spellcheck="false"
+            required
+          />
+          <button id="auth-submit" class="btn btn--primary" type="submit"></button>
+        </form>
+        <p id="auth-error" class="error-text hidden" role="alert"></p>
+      </section>
+
+      <section id="workspace-view" class="workspace hidden">
+        <div class="card">
+          <div class="card__head">
+            <h2 id="upload-title"></h2>
+            <label class="btn btn--primary file-picker">
+              <span id="pick-files-label"></span>
+              <input id="file-input" type="file" multiple hidden />
+            </label>
+          </div>
+          <div id="drop-zone" class="drop-zone" tabindex="0"></div>
+          <ul id="upload-list" class="item-list"></ul>
+        </div>
+
+        <div class="card">
+          <div class="card__head">
+            <h2 id="files-title"></h2>
+            <button id="refresh-files-btn" class="btn btn--ghost" type="button"></button>
+          </div>
+          <p id="files-empty" class="muted hidden"></p>
+          <ul id="files-list" class="item-list"></ul>
+        </div>
+      </section>
+    </main>
+    <script src="/transfer/app.js" defer></script>
+  </body>
+</html>

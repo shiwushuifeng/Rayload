@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AiSearch from './AiSearch.vue'
+import type { Resource } from '@shared/utils/aiDownloads'
 import { invoke } from '@tauri-apps/api/core'
 /**
  * @fileoverview Add task dialog: dual-tab layout (URI / Torrent) with AutoAnimate list transitions.
@@ -987,6 +989,20 @@ async function submitToDevice(deviceId: string): Promise<void> {
   emit('submitted')
 }
 
+async function downloadResource(item: Resource) {
+  if (submitting.value || hasBatch.value || form.value.uris.trim() || targetDevice.value !== 'local') return
+  if (!isMagnetUri(item.url) && (item.type.toLowerCase() === 'torrent' || isRemoteTorrentSource(item.url))) {
+    if (!preferenceStore.config.bittorrentEnabled) {
+      message.error(t('task.bittorrent-disabled'))
+      return
+    }
+    appStore.enqueueBatch([createBatchItem('torrent', item.url)])
+    return
+  }
+  form.value.uris = item.url
+  await handleSubmit()
+}
+
 async function handleSubmit() {
   if (submitting.value || !canSubmit.value) return
   submitting.value = true
@@ -1186,6 +1202,19 @@ defineExpose({ dismiss: () => handleClose(), reset, prepared: () => opening })
               </span>
             </template>
             <div class="tab-pane-content">
+              <AiSearch
+                v-if="
+                  isAndroid &&
+                  props.show &&
+                  preferenceStore.config.aiDownloadEnabled &&
+                  targetDevice === 'local' &&
+                  !hasBatch &&
+                  !form.uris.trim() &&
+                  !submitting
+                "
+                :dir="preferenceStore.config.dir"
+                @download="downloadResource"
+              />
               <NFormItem :show-label="false" style="margin-bottom: 0">
                 <div class="uri-input-shell">
                   <NInput

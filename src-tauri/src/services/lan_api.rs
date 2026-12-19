@@ -1,22 +1,25 @@
 //! Wires the LAN control API to the task service and the auth layer.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_store::StoreExt;
+use tokio::sync::{watch, Mutex};
 
 use crate::api_auth::{AuthService, PairingRequestView, PendingPairData, HEARTBEAT_TTL};
 use crate::api_server::{
     self, Backend, BackendFuture, DeviceStatus, HandoffFile, HandoffRequest, HandoffResult,
     HandoffTask, HandoffTaskFile, HistoryDay, HistoryExtension, HistoryStats, TaskAction,
-    TaskChecksum,
+    TaskChecksum, WebCompletedFile,
 };
 use crate::database::{Database, HistoryRecord};
 use crate::lan_client;
 use crate::services::tasks::TaskService;
+use crate::services::web_transfer::WebTransferState;
 
 /// Loads the persistent server identity and the admin credentials.
 ///
@@ -65,14 +68,138 @@ pub fn init_auth(app: &tauri::AppHandle) -> Arc<AuthService> {
     Arc::new(service)
 }
 
-/// Starts the 6767 listener once per process. A bind failure is logged and
-/// never blocks startup.
+struct ActiveListeners {
+    shutdown: watch::Sender<bool>,
+    handles: Vec<tauri::async_runtime::JoinHandle<()>>,
+}
+
+/// Manages the live LAN/Web HTTP listener so its port can be rebound at runtime.
+pub struct LanApiServerState {
+    port: AtomicU16,
+    backend: Arc<dyn Backend>,
+    auth: Arc<AuthService>,
+    web: Arc<WebTransferState>,
+    active: Mutex<Option<ActiveListeners>>,
+}
+
+impl LanApiServerState {
+    pub fn current_port(&self) -> u16 {
+        self.port.load(Ordering::SeqCst)
+    }
+
+    pub async fn rebind(&self, app: &AppHandle, new_port: u16) -> Result<u16, String> {
+        validate_lan_port(app, new_port).await?;
+        let current = self.current_port();
+        if current == new_port {
+            save_pref_u16(app, "lanApiPort", new_port)?;
+            return Ok(new_port);
+        }
+
+        let listeners = api_server::bind_listeners(new_port)
+            .await
+            .map_err(|error| format!("port {new_port} could not be bound: {error}"))?;
+
+        let mut active = self.active.lock().await;
+        if let Some(previous) = active.take() {
+            let _ = previous.shutdown.send(true);
+            for handle in previous.handles {
+                handle.abort();
+            }
+        }
+
+        let (shutdown, _) = watch::channel(false);
+        let handles = spawn_listener_tasks(
+            listeners,
+            Arc::clone(&self.backend),
+            Arc::clone(&self.auth),
+            Arc::clone(&self.web),
+            &shutdown,
+        );
+        *active = Some(ActiveListeners { shutdown, handles });
+        drop(active);
+
+        self.port.store(new_port, Ordering::SeqCst);
+        crate::lan_discovery::set_api_port(new_port);
+        save_pref_u16(app, "lanApiPort", new_port)?;
+        self.web.on_port_changed();
+        Ok(new_port)
+    }
+}
+
+pub fn read_lan_port(app: &AppHandle) -> u16 {
+    let port = app
+        .store("config.json")
+        .ok()
+        .and_then(|s| s.get("preferences"))
+        .and_then(|p| p.get("lanApiPort")?.as_u64())
+        .and_then(|value| u16::try_from(value).ok())
+        .filter(|port| *port >= 1024);
+    port.unwrap_or(lan_client::API_PORT)
+}
+
+async fn validate_lan_port(app: &AppHandle, port: u16) -> Result<(), String> {
+    if port < 1024 {
+        return Err("port must be between 1024 and 65535".into());
+    }
+    if port == crate::lan_discovery::DISCOVERY_PORT {
+        return Err(format!("port {port} is reserved for LAN discovery"));
+    }
+    let ext_port = crate::services::http_api::read_extension_api_port(app).await;
+    if port == ext_port {
+        return Err(format!("port {port} conflicts with extension API port"));
+    }
+    let rpc_port = app
+        .store("config.json")
+        .ok()
+        .and_then(|s| s.get("preferences"))
+        .and_then(|p| p.get("rpcListenPort")?.as_u64())
+        .and_then(|value| u16::try_from(value).ok())
+        .unwrap_or(crate::engine::DEFAULT_RPC_PORT);
+    if port == rpc_port {
+        return Err(format!("port {port} conflicts with Aria2 RPC port"));
+    }
+    Ok(())
+}
+
+fn spawn_listener_tasks(
+    listeners: Vec<tokio::net::TcpListener>,
+    backend: Arc<dyn Backend>,
+    auth: Arc<AuthService>,
+    web: Arc<WebTransferState>,
+    shutdown: &watch::Sender<bool>,
+) -> Vec<tauri::async_runtime::JoinHandle<()>> {
+    listeners
+        .into_iter()
+        .map(|listener| {
+            let backend = Arc::clone(&backend);
+            let auth = Arc::clone(&auth);
+            let web = Arc::clone(&web);
+            let rx = shutdown.subscribe();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) =
+                    api_server::serve_with_shutdown(listener, backend, auth, Some(web), rx).await
+                {
+                    log::warn!(
+                        target: "lan_api",
+                        event = "lan_api_serve_failed",
+                        error:% = error;
+                        "lan_api_serve_failed"
+                    );
+                }
+            })
+        })
+        .collect()
+}
+
+/// Starts the LAN/Web HTTP listener on the configured port once per process.
+/// A bind failure is logged and never blocks startup.
 pub fn spawn(
     app: &AppHandle,
     tasks: Arc<TaskService>,
     auth: Arc<AuthService>,
     database: Arc<Database>,
-) {
+    web: Arc<WebTransferState>,
+) -> Arc<LanApiServerState> {
     let store_path = app
         .path()
         .app_local_data_dir()
@@ -85,35 +212,46 @@ pub fn spawn(
         app: app.clone(),
         store_path,
     });
+    web.attach(app.clone(), Arc::clone(&backend));
+
+    let initial_port = read_lan_port(app);
+    crate::lan_discovery::set_api_port(initial_port);
+
+    let state = Arc::new(LanApiServerState {
+        port: AtomicU16::new(initial_port),
+        backend: Arc::clone(&backend),
+        auth: Arc::clone(&auth),
+        web: Arc::clone(&web),
+        active: Mutex::new(None),
+    });
+
+    let state_bg = Arc::clone(&state);
     tauri::async_runtime::spawn(async move {
-        let listeners = match api_server::bind_listeners(api_server::LISTEN_ADDR.port()).await {
+        let listeners = match api_server::bind_listeners(initial_port).await {
             Ok(listeners) => listeners,
             Err(error) => {
                 log::warn!(
                     target: "lan_api",
                     event = "lan_api_bind_failed",
-                    address:% = api_server::LISTEN_ADDR,
+                    port = initial_port,
                     error:% = error;
                     "lan_api_bind_failed"
                 );
                 return;
             }
         };
-        for listener in listeners {
-            let backend = Arc::clone(&backend);
-            let auth = Arc::clone(&auth);
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = api_server::serve(listener, backend, auth).await {
-                    log::warn!(
-                        target: "lan_api",
-                        event = "lan_api_serve_failed",
-                        error:% = error;
-                        "lan_api_serve_failed"
-                    );
-                }
-            });
-        }
+        let (shutdown, _) = watch::channel(false);
+        let handles = spawn_listener_tasks(
+            listeners,
+            Arc::clone(&state_bg.backend),
+            Arc::clone(&state_bg.auth),
+            Arc::clone(&state_bg.web),
+            &shutdown,
+        );
+        *state_bg.active.lock().await = Some(ActiveListeners { shutdown, handles });
     });
+
+    state
 }
 
 struct TaskBackend {
@@ -364,6 +502,60 @@ impl Backend for TaskBackend {
             Ok(())
         })
     }
+
+    fn completed_single_files(&self) -> BackendFuture<Vec<WebCompletedFile>> {
+        let tasks = Arc::clone(&self.tasks);
+        Box::pin(async move {
+            let mut candidates = tasks.tell_all_stopped().await.unwrap_or_default();
+            if let Ok(active) = tasks.tell_active().await {
+                candidates.extend(
+                    active
+                        .into_iter()
+                        .filter(|task| task.seeder.as_deref() == Some("true")),
+                );
+            }
+            let mut results = Vec::new();
+            for task in candidates {
+                if task.status != "complete" && task.seeder.as_deref() != Some("true") {
+                    continue;
+                }
+                let selected: Vec<_> = task
+                    .files
+                    .iter()
+                    .filter(|file| file.selected != "false")
+                    .collect();
+                let picked = if selected.len() == 1 {
+                    selected[0]
+                } else if task.files.len() == 1 {
+                    &task.files[0]
+                } else {
+                    continue;
+                };
+                if picked.path.is_empty() {
+                    continue;
+                }
+                let path = PathBuf::from(&picked.path);
+                let Ok(metadata) = tokio::fs::metadata(&path).await else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("download")
+                    .to_string();
+                results.push(WebCompletedFile {
+                    gid: task.gid,
+                    path,
+                    filename,
+                    size: metadata.len(),
+                });
+            }
+            Ok(results)
+        })
+    }
 }
 
 fn completed_date(value: &str) -> Option<NaiveDate> {
@@ -440,6 +632,18 @@ fn read_pref(app: &tauri::AppHandle, key: &str) -> Option<String> {
     let store = app.store("config.json").ok()?;
     let preferences = store.get("preferences")?;
     Some(preferences.get(key)?.as_str()?.to_string()).filter(|value| !value.is_empty())
+}
+
+fn save_pref_u16(app: &tauri::AppHandle, key: &str, value: u16) -> Result<(), String> {
+    let store = app.store("config.json").map_err(|e| e.to_string())?;
+    let mut preferences = store
+        .get("preferences")
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = preferences.as_object_mut() {
+        obj.insert(key.into(), serde_json::json!(value));
+    }
+    store.set("preferences", preferences);
+    store.save().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

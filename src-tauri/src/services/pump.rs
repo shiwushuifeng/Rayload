@@ -31,9 +31,12 @@ pub const SNAPSHOT_EVENT: &str = "tasks:snapshot";
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(skip)]
+    wire: std::sync::OnceLock<String>,
+    pub sequence: u64,
     pub stat: StatUpdate,
     /// Active, waiting and stopped tasks without internal ones.
-    pub tasks: Vec<Aria2Task>,
+    pub tasks: Vec<TaskListRow>,
 }
 
 #[derive(Default)]
@@ -50,36 +53,143 @@ struct Running {
 /// Managed for the whole app lifetime; reads run only between
 /// [`Pump::start`] and [`Pump::stop`], i.e. while an engine is up.
 pub struct Pump {
+    reset: std::sync::atomic::AtomicBool,
     wake: Notify,
     published: watch::Sender<Published>,
     running: Mutex<Option<Running>>,
     /// The task whose details are open; it keeps its whole file list.
     detailed: Mutex<Option<String>>,
+    last_detail: Mutex<Option<std::time::Instant>>,
 }
 
-/// Files a WebView snapshot carries per task. A torrent can hold tens of
-/// thousands; serializing them every tick froze the window.
-const SNAPSHOT_FILES: usize = 64;
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskListRow(Aria2Task);
 
-/// Keeps the selected files first, so opening a task still finds one.
-fn trim_files(task: &mut Aria2Task) {
-    if task.files.len() <= SNAPSHOT_FILES {
-        return;
+impl From<Aria2Task> for TaskListRow {
+    fn from(mut task: Aria2Task) -> Self {
+        if task.files.len() > 1 {
+            task.files_total = Some(task.files.len());
+            let index = task
+                .files
+                .iter()
+                .position(|f| f.selected == "true")
+                .unwrap_or(0);
+            task.files = vec![task.files.swap_remove(index)];
+        }
+        if let Some(file) = task.files.first_mut() {
+            file.uris = Vec::new();
+        }
+        task.bitfield = None;
+        task.num_pieces = None;
+        task.piece_length = None;
+        task.bittorrent = task.bittorrent.map(|bt| crate::aria2::types::Aria2BtInfo {
+            info: bt.info,
+            state: bt.state,
+            file_selection_state: bt.file_selection_state,
+            error: bt.error,
+            num_peers: bt.num_peers,
+            num_seeds: bt.num_seeds,
+            progress: bt.progress,
+            ..Default::default()
+        });
+        task.ed2k = task.ed2k.map(|e| crate::aria2::types::Aria2Ed2kInfo {
+            name: e.name,
+            search_active: e.search_active,
+            hash: e.hash,
+            peer_count: e.peer_count,
+            connected_server_count: e.connected_server_count,
+            queued_peer_count: e.queued_peer_count,
+            ..Default::default()
+        });
+        if let Some(m) = task.media.as_mut() {
+            m.tracks = Vec::new();
+        }
+        Self(task)
     }
-    task.files_total = Some(task.files.len());
-    task.files.sort_by_key(|file| file.selected != "true");
-    task.files.truncate(SNAPSHOT_FILES);
-    task.files
-        .sort_by_key(|file| file.index.parse::<u64>().unwrap_or(u64::MAX));
+}
+
+// Only changed rows cross the serializer on normal ticks.
+impl serde::Serialize for TaskListRow {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.retain(|_, v| !v.is_null());
+            for key in ["bittorrent", "ed2k", "media"] {
+                if let Some(info) = obj.get_mut(key).and_then(|v| v.as_object_mut()) {
+                    info.retain(|k, v| !v.is_null() && k != "tracks" && k != "webSeeds");
+                }
+            }
+        }
+        if let Some(file) = value
+            .pointer_mut("/files/0")
+            .and_then(|v| v.as_object_mut())
+        {
+            file.remove("uris");
+        }
+        value.serialize(s)
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskDelta<'a> {
+    sequence: u64,
+    stat: &'a StatUpdate,
+    upserts: Vec<&'a TaskListRow>,
+    removed: Vec<&'a str>,
+}
+impl Snapshot {
+    pub fn encoded(&self) -> Result<String, AppError> {
+        if let Some(wire) = self.wire.get() {
+            return Ok(wire.clone());
+        }
+        let start = std::time::Instant::now();
+        let wire = serde_json::to_string(self).map_err(|e| AppError::Engine(e.to_string()))?;
+        log::trace!(
+            "pump full bytes={} encode_us={}",
+            wire.len(),
+            start.elapsed().as_micros()
+        );
+        let _ = self.wire.set(wire.clone());
+        Ok(wire)
+    }
+    fn delta<'a>(&'a self, previous: &'a Self) -> TaskDelta<'a> {
+        let mut before: std::collections::HashMap<_, _> = previous
+            .tasks
+            .iter()
+            .map(|row| (row.0.gid.as_str(), row))
+            .collect();
+        let upserts = self
+            .tasks
+            .iter()
+            .filter(|row| before.remove(row.0.gid.as_str()) != Some(*row))
+            .collect();
+        TaskDelta {
+            sequence: self.sequence,
+            stat: &self.stat,
+            upserts,
+            removed: before.into_keys().collect(),
+        }
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskDetail<'a> {
+    sequence: u64,
+    task: &'a Aria2Task,
+    peers: serde_json::Value,
 }
 
 impl Pump {
     pub fn new() -> Self {
         Self {
+            reset: true.into(),
             wake: Notify::new(),
             published: watch::Sender::new(Published::default()),
             running: Mutex::new(None),
             detailed: Mutex::new(None),
+            last_detail: Mutex::new(None),
         }
     }
 
@@ -89,6 +199,10 @@ impl Pump {
             .detailed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = gid;
+        *self
+            .last_detail
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.wake();
     }
 
@@ -101,6 +215,7 @@ impl Pump {
     pub async fn refresh(&self) -> Result<Arc<Snapshot>, AppError> {
         let mut published = self.published.subscribe();
         let requested = published.borrow_and_update().sequence;
+        self.reset.store(true, std::sync::atomic::Ordering::Release);
         self.wake();
         let next = tokio::time::timeout(
             REFRESH_TIMEOUT,
@@ -146,6 +261,7 @@ impl Pump {
         aria2: Arc<TaskService>,
         mut stopped: watch::Receiver<bool>,
     ) {
+        self.reset.store(true, std::sync::atomic::Ordering::Release);
         let mut effects = StatEffects::default();
         let float = FloatWindow::default();
         let mut monitor: Option<Monitor> = None;
@@ -234,30 +350,102 @@ impl Pump {
                 log::warn!("pump: selection state unavailable: {error}");
             }
         }
-        let detailed = self
-            .detailed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        for task in &mut tasks {
-            if detailed.as_deref() != Some(task.gid.as_str()) {
-                trim_files(task);
+        let (sequence, previous) = {
+            let last = self.published.borrow();
+            (last.sequence + 1, last.snapshot.clone())
+        };
+        if window {
+            let gid = self
+                .detailed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let due = self
+                .last_detail
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none_or(|at| at.elapsed() >= VISIBLE_INTERVAL);
+            if let Some(task) = tasks
+                .iter()
+                .filter(|_| due)
+                .find(|t| Some(t.gid.as_str()) == gid.as_deref())
+            {
+                let peers = if task.bittorrent.is_some() {
+                    aria2
+                        .get_peers(&task.gid)
+                        .await
+                        .unwrap_or_else(|_| serde_json::json!([]))
+                } else {
+                    serde_json::json!([])
+                };
+                let current = self
+                    .detailed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *current == gid {
+                    *self
+                        .last_detail
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(std::time::Instant::now());
+                    if let Err(e) = emit_measured(
+                        app,
+                        "task:detail",
+                        &TaskDetail {
+                            sequence,
+                            task,
+                            peers,
+                        },
+                    ) {
+                        log::debug!("detail: {e}");
+                    }
+                }
             }
         }
-        let snapshot = Arc::new(Snapshot { stat, tasks });
+        let snapshot = Arc::new(Snapshot {
+            wire: Default::default(),
+            sequence,
+            stat,
+            tasks: tasks.into_iter().map(TaskListRow::from).collect(),
+        });
+        let reset = self
+            .reset
+            .swap(!window, std::sync::atomic::Ordering::AcqRel);
         if window {
-            if let Err(error) = app.emit(SNAPSHOT_EVENT, &*snapshot) {
-                log::debug!("pump: emit failed: {error}");
+            let result = match previous.filter(|_| !reset) {
+                Some(old) => emit_measured(app, "tasks:delta", &snapshot.delta(&old)),
+                None => app
+                    .emit_str(SNAPSHOT_EVENT, snapshot.encoded()?)
+                    .map_err(|e| AppError::Engine(e.to_string())),
+            };
+            if let Err(e) = result {
+                self.reset.store(true, std::sync::atomic::Ordering::Release);
+                log::debug!("pump: {e}");
             }
         }
         self.published.send_modify(|published| {
-            published.sequence += 1;
+            published.sequence = sequence;
             published.snapshot = Some(snapshot);
         });
         Ok(())
     }
 }
 
+fn emit_measured(
+    app: &AppHandle,
+    event: &str,
+    payload: &impl serde::Serialize,
+) -> Result<(), AppError> {
+    let start = std::time::Instant::now();
+    let wire = serde_json::to_string(payload).map_err(|e| AppError::Engine(e.to_string()))?;
+    log::trace!(
+        "pump {event} bytes={} encode_us={}",
+        wire.len(),
+        start.elapsed().as_micros()
+    );
+    app.emit_str(event, wire)
+        .map_err(|e| AppError::Engine(e.to_string()))
+}
 fn stat_update(stat: &Aria2GlobalStat) -> StatUpdate {
     let number = |value: &str| value.parse::<u64>().unwrap_or(0);
     StatUpdate {
@@ -293,27 +481,101 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        super::trim_files(&mut task);
-        assert_eq!(task.files_total, Some(200));
-        assert_eq!(task.files.len(), super::SNAPSHOT_FILES);
-        assert_eq!(task.files[0].index, "1");
-        assert!(
-            task.files
-                .iter()
-                .filter(|file| file.selected == "true")
-                .count()
-                == 50
-        );
-        assert!(task.files.windows(2).all(|pair| {
-            pair[0].index.parse::<u64>().unwrap() < pair[1].index.parse::<u64>().unwrap()
-        }));
-
-        let mut small = Aria2Task {
-            files: vec![Default::default(); 3],
-            ..Default::default()
+        task.bitfield = Some("ff".into());
+        let row = TaskListRow::from(task);
+        let wire = serde_json::to_value(&row).unwrap();
+        assert_eq!(wire["files"][0]["index"], "151");
+        assert!(wire.get("bitfield").is_none() && wire["files"][0].get("uris").is_none());
+        assert_eq!(row.0.files_total, Some(200));
+    }
+    #[test]
+    fn payload_budget() {
+        for count in [0usize, 1, 20] {
+            let mut tasks: Vec<_> = (0..1000 + count)
+                .map(|i| Aria2Task {
+                    gid: i.to_string(),
+                    status: if i < 1000 { "complete" } else { "active" }.into(),
+                    dir: "/Download".into(),
+                    total_length: "1000".into(),
+                    completed_length: "500".into(),
+                    files: vec![crate::aria2::types::Aria2File {
+                        path: format!("/Download/file{i}"),
+                        selected: "true".into(),
+                        index: "1".into(),
+                        length: "1000".into(),
+                        completed_length: "500".into(),
+                        uris: vec![crate::aria2::types::Aria2FileUri {
+                            uri: format!("https://example.org/file{i}"),
+                            status: "used".into(),
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+                .collect();
+            let mut bt = tasks[0].clone();
+            bt.gid = "bt".into();
+            bt.num_pieces = Some("20000".into());
+            bt.bitfield = Some("a".repeat(5000));
+            bt.bittorrent = Some(Default::default());
+            let detail = serde_json::to_vec(&TaskDetail {
+                sequence: 2,
+                task: &bt,
+                peers: serde_json::json!([]),
+            })
+            .unwrap()
+            .len();
+            tasks.push(bt);
+            let stat = StatUpdate::default();
+            let baseline = serde_json::to_vec(&serde_json::json!({"stat":stat,"tasks":tasks}))
+                .unwrap()
+                .len();
+            let first = Snapshot {
+                sequence: 1,
+                stat,
+                tasks: tasks.into_iter().map(TaskListRow::from).collect(),
+                wire: Default::default(),
+            };
+            let mut next = first.clone();
+            next.sequence += 1;
+            for row in &mut next.tasks[1000..1000 + count] {
+                row.0.completed_length = "501".into();
+            }
+            let delta = serde_json::to_vec(&next.delta(&first)).unwrap().len();
+            let cold = first.encoded().unwrap().len();
+            println!("active={count} before={baseline} cold={cold} delta={delta} detail={detail}");
+            assert!(detail <= 262144 && delta <= if count == 0 { 2048 } else { 32768 });
+        }
+    }
+    #[test]
+    fn diff_changes_only() {
+        let make = |sequence, ids: Vec<(&str, &str)>| Snapshot {
+            wire: Default::default(),
+            sequence,
+            stat: Default::default(),
+            tasks: ids
+                .into_iter()
+                .map(|(id, status)| {
+                    TaskListRow::from(Aria2Task {
+                        gid: id.into(),
+                        status: status.into(),
+                        ..Default::default()
+                    })
+                })
+                .collect(),
         };
-        super::trim_files(&mut small);
-        assert_eq!((small.files.len(), small.files_total), (3, None));
+        let a = make(1, vec![("a", "active"), ("b", "active")]);
+        let b = make(2, vec![("a", "paused"), ("c", "active")]);
+        let d = b.delta(&a);
+        assert_eq!(d.sequence, 2);
+        assert_eq!(d.upserts.len(), 2);
+        assert_eq!(d.removed, vec!["b"]);
+        assert!(b.delta(&b).upserts.is_empty());
+        let pump = Pump::new();
+        for gid in [Some("a".into()), Some("b".into()), None] {
+            pump.set_detailed(gid.clone());
+            assert_eq!(*pump.detailed.lock().unwrap(), gid);
+        }
     }
 
     #[test]
@@ -343,6 +605,8 @@ mod tests {
         pump.published.send_modify(|published| {
             published.sequence += 1;
             published.snapshot = Some(Arc::new(Snapshot {
+                wire: Default::default(),
+                sequence: 1,
                 stat: StatUpdate::default(),
                 tasks: Vec::new(),
             }));

@@ -5,69 +5,46 @@ import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import QRCode from 'qrcode'
-import { NButton, NCard, NColorPicker, NIcon, NInput, NModal, NTag } from 'naive-ui'
-import {
-  CreateOutline,
-  LinkOutline,
-  ScanOutline,
-  ShieldCheckmarkOutline,
-  TrashOutline,
-  WifiOutline,
-} from '@vicons/ionicons5'
-import {
-  useLanStore,
-  type DiscoveredDevice,
-  type LanPairingInfo,
-  type LanScanResult,
-  type PairResult,
-} from '@/stores/lan'
+import { NButton, NCard, NColorPicker, NIcon, NInput, NInputNumber, NModal, NTag } from 'naive-ui'
+import { CreateOutline, LinkOutline, ShieldCheckmarkOutline, TrashOutline, WifiOutline } from '@vicons/ionicons5'
+import { useLanStore, type LanPairingInfo, type PairResult } from '@/stores/lan'
 import { useAppMessage } from '@/composables/useAppMessage'
 import {
   readAndroidLocalNetworkPermissionStatus,
   requestAndroidLocalNetworkPermission,
   type AndroidPermissionStatus,
 } from '@/composables/useAndroidNative'
+import { useLanWizard } from '@/composables/useLanWizard'
 import { getErrorMessage } from '@shared/utils/errorMessage'
 import { deviceArchLabel } from '@/composables/usePlatform'
 import { logger } from '@shared/logger'
 import { resolveDeviceAccent, resolveDeviceColor, setDeviceColor } from '@shared/utils/deviceColors'
-import QrScanner from '@/components/lan/QrScanner.vue'
+import LanConnectWizard from '@/components/lan/LanConnectWizard.vue'
 
 interface HostCredentials {
   username: string
   configured: boolean
   name: string
-}
-
-interface PairingQr {
-  type?: string
-  address?: string
-  username?: string
-  password?: string
+  port?: number
 }
 
 const { t } = useI18n()
 const lan = useLanStore()
 const message = useAppMessage()
-const address = ref('')
-const username = ref('')
-const password = ref('')
-const pairing = ref(false)
 const pending = ref<PairResult | null>(null)
+const hostSection = ref<HTMLElement | null>(null)
 
 const hostUsername = ref('')
 const hostPassword = ref('')
 const hostDeviceName = ref('')
+const hostPort = ref(6767)
 const hostConfigured = ref(false)
 const savingHost = ref(false)
 const savingName = ref(false)
+const savingPort = ref(false)
 const pairingInfo = ref<LanPairingInfo | null>(null)
 const pairingAddress = ref('')
 const qrDataUrl = ref('')
-const showScanner = ref(false)
-const scanning = ref(false)
-const scanResults = ref<LanScanResult[]>([])
-const discoveredPairing = ref('')
 const localNetworkStatus = ref<AndroidPermissionStatus>('unavailable')
 let localNetworkRequested = false
 let unlistenUnpaired: (() => void) | null = null
@@ -79,17 +56,16 @@ const coloring = ref<string | null>(null)
 const colorDraft = ref('#2563EB')
 
 const confirmedDevices = computed(() => lan.devices)
-const pairedAddresses = computed(() => new Set(confirmedDevices.value.map((device) => device.address)))
-const pairedFingerprints = computed(
-  () => new Set(confirmedDevices.value.map((device) => device.fingerprint).filter(Boolean)),
-)
 
-function isPaired(peer: DiscoveredDevice): boolean {
-  return (
-    pairedAddresses.value.has(peer.address.replace(/\/$/, '')) ||
-    Boolean(peer.fingerprint && pairedFingerprints.value.has(peer.fingerprint))
-  )
-}
+const wizard = useLanWizard({
+  onRequestConfigureHost: () => {
+    hostSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  },
+  onCompleted: () => {
+    void lan.refreshDevices()
+    void lan.refreshStatuses()
+  },
+})
 
 function refreshLocalNetworkStatus(): void {
   localNetworkStatus.value = readAndroidLocalNetworkPermissionStatus()
@@ -115,6 +91,9 @@ async function loadHost(): Promise<void> {
     hostUsername.value = credentials.username
     hostConfigured.value = credentials.configured
     hostDeviceName.value = credentials.name
+    if (typeof credentials.port === 'number' && credentials.port >= 1024) {
+      hostPort.value = credentials.port
+    }
   } catch (error) {
     logger.debug('LanDevices.host', error)
   }
@@ -186,15 +165,19 @@ async function saveDeviceName(): Promise<void> {
   }
 }
 
-async function pair(): Promise<void> {
-  if (pairing.value || !address.value.trim() || !username.value || !password.value) return
-  pairing.value = true
+async function savePort(targetPort = hostPort.value): Promise<void> {
+  const port = Math.trunc(Number(targetPort))
+  if (savingPort.value || !Number.isFinite(port) || port < 1024 || port > 65535) return
+  savingPort.value = true
   try {
-    pending.value = await lan.pair(address.value.trim(), username.value, password.value)
+    const applied = await invoke<number>('lan_set_port', { port })
+    hostPort.value = applied
+    message.success(t('lan-devices.port-saved', { port: applied }))
+    await loadPairingInfo()
   } catch (error) {
     message.error(getErrorMessage(error))
   } finally {
-    pairing.value = false
+    savingPort.value = false
   }
 }
 
@@ -204,9 +187,6 @@ async function confirm(): Promise<void> {
     await lan.confirm(pending.value.id)
     message.success(t('lan-devices.paired', { name: pending.value.name }))
     pending.value = null
-    address.value = ''
-    username.value = ''
-    password.value = ''
   } catch (error) {
     message.error(getErrorMessage(error))
   }
@@ -227,55 +207,6 @@ async function forget(id: string): Promise<void> {
     await lan.forget(id)
   } catch (error) {
     message.error(getErrorMessage(error))
-  }
-}
-
-async function pairDiscovered(peer: DiscoveredDevice): Promise<void> {
-  if (discoveredPairing.value) return
-  discoveredPairing.value = peer.address
-  try {
-    pending.value = await lan.pairDiscovered(peer.address)
-  } catch (error) {
-    message.error(getErrorMessage(error))
-  } finally {
-    discoveredPairing.value = ''
-  }
-}
-
-async function scanNetwork(): Promise<void> {
-  if (scanning.value) return
-  scanning.value = true
-  try {
-    scanResults.value = await lan.scan()
-    if (scanResults.value.length === 0) message.info(t('lan-devices.scan-empty'))
-  } catch (error) {
-    message.error(getErrorMessage(error))
-  } finally {
-    scanning.value = false
-  }
-}
-
-function useScanResult(result: LanScanResult): void {
-  address.value = result.address
-  username.value = hostUsername.value
-  scanResults.value = []
-}
-
-function handleScan(text: string): void {
-  showScanner.value = false
-  try {
-    const value = JSON.parse(text) as PairingQr
-    if (value.type !== 'rayload-lan' || !value.address || !value.username || !value.password) {
-      message.error(t('lan-devices.scan-invalid'))
-      return
-    }
-    address.value = value.address
-    username.value = value.username
-    password.value = value.password
-    void pair()
-  } catch (error) {
-    logger.warn('LanDevices.scan', error)
-    message.error(t('lan-devices.scan-invalid'))
   }
 }
 
@@ -350,125 +281,90 @@ onBeforeUnmount(() => {
       </NButton>
     </NCard>
 
-    <NCard class="lan-card" :bordered="false">
-      <h3>{{ t('lan-devices.host-title') }}</h3>
-      <p class="lan-card-hint">{{ t('lan-devices.host-hint') }}</p>
-      <div class="lan-form">
-        <NInput v-model:value="hostDeviceName" :maxlength="64" :placeholder="t('lan-devices.device-name-label')" />
-        <NButton :loading="savingName" :disabled="!hostDeviceName.trim()" @click="saveDeviceName">
-          {{ t('lan-devices.device-name-save') }}
-        </NButton>
-      </div>
-      <div class="lan-form">
-        <NInput v-model:value="hostUsername" :placeholder="t('lan-devices.username')" />
-        <NInput
-          v-model:value="hostPassword"
-          type="password"
-          show-password-on="click"
-          :placeholder="t('lan-devices.host-password')"
-        />
-        <NButton :loading="savingHost" :disabled="!hostUsername.trim() || !hostPassword" @click="saveHost">
-          {{ t('lan-devices.host-save') }}
-        </NButton>
-      </div>
-      <NTag v-if="hostConfigured" size="small" :bordered="false" type="success">
-        {{ t('lan-devices.host-ready') }}
-      </NTag>
+    <div ref="hostSection">
+      <NCard class="lan-card" :bordered="false">
+        <h3>{{ t('lan-devices.host-title') }}</h3>
+        <p class="lan-card-hint">{{ t('lan-devices.host-hint') }}</p>
+        <div class="lan-form">
+          <NInput v-model:value="hostDeviceName" :maxlength="64" :placeholder="t('lan-devices.device-name-label')" />
+          <NButton :loading="savingName" :disabled="!hostDeviceName.trim()" @click="saveDeviceName">
+            {{ t('lan-devices.device-name-save') }}
+          </NButton>
+        </div>
+        <div class="lan-form">
+          <NInputNumber
+            v-model:value="hostPort"
+            :min="1024"
+            :max="65535"
+            :show-button="false"
+            :placeholder="t('lan-devices.port-label')"
+          />
+          <NButton
+            :loading="savingPort"
+            :disabled="!hostPort || hostPort < 1024 || hostPort > 65535"
+            @click="savePort()"
+          >
+            {{ t('lan-devices.port-save') }}
+          </NButton>
+          <NButton v-if="hostPort !== 6767" :loading="savingPort" quaternary @click="savePort(6767)">
+            {{ t('lan-devices.port-reset') }}
+          </NButton>
+        </div>
+        <div class="lan-form">
+          <NInput v-model:value="hostUsername" :placeholder="t('lan-devices.username')" />
+          <NInput
+            v-model:value="hostPassword"
+            type="password"
+            show-password-on="click"
+            :placeholder="t('lan-devices.host-password')"
+          />
+          <NButton :loading="savingHost" :disabled="!hostUsername.trim() || !hostPassword" @click="saveHost">
+            {{ t('lan-devices.host-save') }}
+          </NButton>
+        </div>
+        <NTag v-if="hostConfigured" size="small" :bordered="false" type="success">
+          {{ t('lan-devices.host-ready') }}
+        </NTag>
 
-      <div v-if="pairingInfo" class="lan-pairing">
-        <div class="lan-pairing__qr">
-          <img :src="qrDataUrl" alt="Rayload LAN pairing QR code" width="180" height="180" />
-        </div>
-        <div class="lan-pairing__copy">
-          <strong>{{ t('lan-devices.qr-title') }}</strong>
-          <p>{{ t('lan-devices.qr-hint') }}</p>
-          <div class="lan-address-list">
-            <button
-              v-for="item in pairingInfo.addresses"
-              :key="item"
-              type="button"
-              class="lan-address-chip"
-              :class="{ active: item === pairingAddress }"
-              @click="pairingAddress = item"
-            >
-              <span>{{ item.includes('[') ? 'IPv6' : 'IPv4' }}</span>
-              <code>{{ item }}</code>
-            </button>
+        <div v-if="pairingInfo" class="lan-pairing">
+          <div class="lan-pairing__qr">
+            <img :src="qrDataUrl" alt="Rayload LAN pairing QR code" width="180" height="180" />
           </div>
-          <span>{{ pairingInfo.name }} · {{ deviceArchLabel(pairingInfo.arch) }}</span>
-          <div class="lan-host-fingerprint">
-            <span>{{ t('lan-devices.local-fingerprint') }}</span>
-            <code>{{ pairingInfo.fingerprint }}</code>
+          <div class="lan-pairing__copy">
+            <strong>{{ t('lan-devices.qr-title') }}</strong>
+            <p>{{ t('lan-devices.qr-hint') }}</p>
+            <div class="lan-address-list">
+              <button
+                v-for="item in pairingInfo.addresses"
+                :key="item"
+                type="button"
+                class="lan-address-chip"
+                :class="{ active: item === pairingAddress }"
+                @click="pairingAddress = item"
+              >
+                <span>{{ item.includes('[') ? 'IPv6' : 'IPv4' }}</span>
+                <code>{{ item }}</code>
+              </button>
+            </div>
+            <span>{{ pairingInfo.name }} · {{ deviceArchLabel(pairingInfo.arch) }}</span>
+            <div class="lan-host-fingerprint">
+              <span>{{ t('lan-devices.local-fingerprint') }}</span>
+              <code>{{ pairingInfo.fingerprint }}</code>
+            </div>
           </div>
         </div>
-      </div>
-    </NCard>
+      </NCard>
+    </div>
 
     <NCard class="lan-card" :bordered="false">
       <h3>{{ t('lan-devices.add-title') }}</h3>
+      <p class="lan-card-hint">{{ t('lan-wizard.entry-hint') }}</p>
       <div class="lan-add-actions">
-        <NButton @click="showScanner = true">
-          <template #icon
-            ><NIcon><ScanOutline /></NIcon
-          ></template>
-          {{ t('lan-devices.scan-button') }}
-        </NButton>
-        <NButton :loading="scanning" @click="scanNetwork">
-          <template #icon
-            ><NIcon><WifiOutline /></NIcon
-          ></template>
-          {{ t('lan-devices.scan-network') }}
-        </NButton>
-      </div>
-
-      <div v-if="lan.discovered.length" class="lan-discovered">
-        <h4>{{ t('lan-devices.discovered-title') }}</h4>
-        <div v-for="peer in lan.discovered" :key="peer.address" class="lan-discovered__row">
-          <span class="lan-dot online" aria-hidden="true" />
-          <span class="lan-discovered__name">{{ peer.name }}</span>
-          <code>{{ deviceArchLabel(peer.arch) || '—' }}</code>
-          <code>{{ peer.address }}</code>
-          <NButton
-            size="small"
-            :loading="discoveredPairing === peer.address"
-            :disabled="isPaired(peer)"
-            @click="pairDiscovered(peer)"
-          >
-            {{ isPaired(peer) ? t('lan-devices.paired-short') : t('lan-devices.discovered-add') }}
-          </NButton>
-        </div>
-      </div>
-
-      <div v-if="scanResults.length" class="lan-discovered">
-        <h4>{{ t('lan-devices.scan-results') }}</h4>
-        <button
-          v-for="result in scanResults"
-          :key="result.address"
-          type="button"
-          class="lan-discovered__row lan-discovered__row--button"
-          @click="useScanResult(result)"
-        >
-          <span class="lan-dot online" aria-hidden="true" />
-          <span class="lan-discovered__name">{{ result.name }}</span>
-          <code>{{ deviceArchLabel(result.arch) || '—' }}</code>
-          <code>{{ result.address }}</code>
-        </button>
-      </div>
-
-      <div class="lan-form">
-        <NInput v-model:value="address" :placeholder="t('lan-devices.address')" />
-        <NInput v-model:value="username" :placeholder="t('lan-devices.username')" />
-        <NInput
-          v-model:value="password"
-          type="password"
-          show-password-on="click"
-          :placeholder="t('lan-devices.password')"
-        />
-        <NButton type="primary" :loading="pairing" :disabled="!address.trim() || !username || !password" @click="pair">
+        <NButton type="primary" @click="wizard.open()">
           <template #icon>
             <NIcon><LinkOutline /></NIcon>
           </template>
-          {{ t('lan-devices.pair') }}
+          {{ t('lan-wizard.connect-device') }}
         </NButton>
       </div>
     </NCard>
@@ -575,7 +471,7 @@ onBeforeUnmount(() => {
       </NCard>
     </NModal>
 
-    <QrScanner :show="showScanner" @close="showScanner = false" @result="handleScan" />
+    <LanConnectWizard :wizard="wizard" />
   </div>
 </template>
 

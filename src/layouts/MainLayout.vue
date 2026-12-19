@@ -22,7 +22,9 @@ import type {
   BatchItem,
   ExternalDownloadInput,
   FloatWindowMode,
-  TaskSnapshot,
+  TaskListSnapshot,
+  TaskDelta,
+  TaskDetail,
   TauriUpdate,
 } from '@shared/types'
 import { ARIA2_ERROR_CODES } from '@shared/aria2ErrorCodes'
@@ -196,6 +198,8 @@ function handleMobileAddSubmitted() {
   appStore.hideAddTaskDialog()
   showDownloadsAfterSubmit()
 }
+import { useOrbGuide } from '@/composables/useOrbGuide'
+const guide = useOrbGuide()
 const navDialog = useDialog()
 const message = useAppMessage()
 const database = useDatabaseStore()
@@ -213,6 +217,7 @@ watch(
 const isTaskPage = computed(() => route.path.startsWith('/task'))
 const isPreferencePage = computed(() => route.matched.some((record) => record.name === 'preference'))
 const isStatisticsPage = computed(() => route.name === 'statistics')
+const isWebTransferPage = computed(() => route.name === 'web-transfer')
 const isPluginsPage = computed(() => route.name === 'plugins')
 providePreferenceActions()
 const taskScope = computed(() => {
@@ -245,6 +250,7 @@ const pageTitle = computed(() => {
       taskDestinations.value.find((item) => item.key === (route.params.status || 'all'))?.label ?? t('task.scope-all')
     )
   if (isStatisticsPage.value) return t('navigation.statistics')
+  if (isWebTransferPage.value) return t('navigation.web-transfer')
   if (isPluginsPage.value) return t('navigation.plugins')
   return t('navigation.settings')
 })
@@ -459,16 +465,19 @@ const { setupListeners } = useAppEvents({
 })
 
 // ── Engine snapshots ─────────────────────────────────────────────────
-// The native pump is the only reader of engine state. It pushes every
-// snapshot (statistics and all tasks) while this window exists, right after
-// engine notifications and task actions and otherwise every 0.5–2 s.
+// Full lists bootstrap the stream. Normal ticks carry changes and global
+// statistics, with the selected task on a separate detail channel.
 
 async function startSnapshotListener() {
   stopSnapshotListener()
-  unlistenSnapshot = await listen<TaskSnapshot>('tasks:snapshot', ({ payload }) => {
-    appStore.applyStat(payload.stat)
-    taskStore.applySnapshot(payload.tasks)
-  })
+  const offDelta = await listen<TaskDelta>('tasks:delta', ({ payload }) => taskStore.applyDelta(payload))
+  const offDetail = await listen<TaskDetail>('task:detail', ({ payload }) => taskStore.applyDetail(payload))
+  const offFull = await listen<TaskListSnapshot>('tasks:snapshot', ({ payload }) => taskStore.applyFull(payload, true))
+  unlistenSnapshot = () => {
+    offDelta()
+    offDetail()
+    offFull()
+  }
 }
 
 function stopSnapshotListener() {
@@ -703,6 +712,12 @@ onMounted(async () => {
   // Registered on every platform so a late platform probe still hides the
   // in-app capsule once the native overlay becomes active.
   refreshAndroidOverlayActive()
+  if (isAndroid.value) {
+    guide.resume()
+    window.addEventListener('rayload-permission-state-changed', guide.resume)
+    window.addEventListener('focus', guide.resume)
+    document.addEventListener('visibilitychange', guide.resume)
+  }
   window.addEventListener('rayload-float-orb-changed', refreshAndroidOverlayActive)
   window.addEventListener('rayload-permission-state-changed', refreshAndroidOverlayActive)
   document.addEventListener('visibilitychange', refreshAndroidOverlayActive)
@@ -1060,6 +1075,9 @@ onUnmounted(() => {
     delete window.__rayloadHandleBack
     window.removeEventListener('rayload-back-home', onAndroidBackHome)
   }
+  window.removeEventListener('rayload-permission-state-changed', guide.resume)
+  window.removeEventListener('focus', guide.resume)
+  document.removeEventListener('visibilitychange', guide.resume)
   window.removeEventListener('rayload-float-orb-changed', refreshAndroidOverlayActive)
   window.removeEventListener('rayload-permission-state-changed', refreshAndroidOverlayActive)
   document.removeEventListener('visibilitychange', refreshAndroidOverlayActive)
@@ -1083,6 +1101,13 @@ onUnmounted(() => {
   dismissCountdown()
   cancelPendingResize()
 })
+watch(
+  () => taskStore.createdCount,
+  (count) => {
+    if (count) guide.created(isAndroid.value)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -1261,6 +1286,26 @@ onUnmounted(() => {
     </NModal>
     <TorrentDropOverlay v-if="!isAndroid" />
   </div>
+  <NModal
+    v-model:show="guide.visible.value"
+    preset="card"
+    :title="t('preferences.float-orb')"
+    class="orb-guide"
+    style="
+      width: min(380px, calc(100vw - 40px));
+      background: var(--m3-surface-container-high);
+      color: var(--m3-on-surface);
+      max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 40px);
+      overflow: auto;
+    "
+    :closable="false"
+  >
+    <p>{{ t('preferences.float-orb-hint') }}</p>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end">
+      <NButton style="min-height: 44px" @click="guide.dismiss">{{ t('preferences.orb-later') }}</NButton>
+      <NButton type="primary" style="min-height: 44px" @click="guide.enable">{{ t('preferences.orb-enable') }}</NButton>
+    </div>
+  </NModal>
 </template>
 
 <style scoped>

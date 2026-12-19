@@ -29,6 +29,7 @@ pub mod ui;
 pub mod updater;
 #[cfg(not(feature = "fdroid"))]
 pub mod updater;
+pub mod web_transfer;
 pub mod webview;
 
 pub use android_share::*;
@@ -58,4 +59,5 @@ pub use runtime_config::*;
 pub use tracker::*;
 pub use ui::*;
 pub use updater::*;
+pub use web_transfer::*;
 pub use webview::*;

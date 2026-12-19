@@ -43,6 +43,11 @@ import { usePreferenceStore } from '@/stores/preference'
 import { resubmitTask, type TaskResubmissionMode } from './resubmit'
 import { createTaskOperations } from './operations'
 
+import type { TaskListRow, TaskListSnapshot, TaskDelta, TaskDetail } from '@shared/types'
+import { useAppStore } from '@/stores/app'
+function hydrateRow(row: TaskListRow): Aria2Task {
+  return { ...row, listProjection: true, files: row.files.map((file) => ({ uris: [], ...file })) }
+}
 export type { Aria2Task, Aria2File, Aria2Peer }
 
 const DEFAULT_TASK_PAGE_SIZE = 20
@@ -179,7 +184,11 @@ export const useTaskStore = defineStore('task', () => {
 
   let api: TaskApi
   let apiReady = false
-  let liveSnapshot: Aria2Task[] = []
+  const currentTaskDetail = shallowRef<Aria2Task | null>(null)
+  const lastSequence = ref<number | null>(null)
+  const createdCount = ref(0)
+  let detailSequence = 0
+  let liveSnapshot = new Map<string, Aria2Task>()
   let historyRecords: HistoryRecord[] = []
   let cachedHistoryRecords: HistoryRecord[] | null = null
   let cachedCompletedAtIndex = new Map<string, string>()
@@ -306,7 +315,7 @@ export const useTaskStore = defineStore('task', () => {
     const terminalGids: string[] = []
     const liveTasks: Aria2Task[] = []
     const liveGids = new Set<string>()
-    for (const task of liveSnapshot) {
+    for (const task of liveSnapshot.values()) {
       if (isPendingMagnetSelectionTask(task)) {
         waiting.push({ kind: 'bt', gid: task.gid })
         available.push({ kind: 'bt', gid: task.gid })
@@ -399,7 +408,22 @@ export const useTaskStore = defineStore('task', () => {
     refreshCurrentTaskPageCount()
     if (taskDetailVisible.value) {
       const current = tasks.find((task) => task.gid === currentTaskGid.value)
-      if (current) updateCurrentTaskItem({ ...current, peers: currentTaskPeers.value })
+      if (current) {
+        const detail = currentTaskDetail.value
+        updateCurrentTaskItem(
+          detail
+            ? {
+                ...detail,
+                status: current.status,
+                downloadSpeed: current.downloadSpeed,
+                uploadSpeed: current.uploadSpeed,
+                completedLength: current.completedLength,
+                totalLength: current.totalLength,
+                peers: currentTaskPeers.value,
+              }
+            : { ...current, peers: currentTaskPeers.value },
+        )
+      }
     }
   }
 
@@ -441,8 +465,48 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   /** Applies a pump snapshot, pushed as `tasks:snapshot` or returned by a refresh. */
+  function applyFull(payload: TaskListSnapshot, reset = false) {
+    if (reset && payload.sequence === 1 && lastSequence.value !== 1) {
+      lastSequence.value = null
+      detailSequence = 0
+    }
+    if (payload.sequence !== undefined && lastSequence.value !== null && payload.sequence <= lastSequence.value) return
+    lastSequence.value = payload.sequence ?? null
+    useAppStore().applyStat(payload.stat)
+    if (payload.sequence === undefined) {
+      applySnapshot(payload.tasks.map((row) => ({ ...hydrateRow(row), listProjection: false })))
+      return
+    }
+    liveSnapshot = new Map(payload.tasks.map((row) => [row.gid, hydrateRow(row)]))
+    publishSnapshot()
+  }
+  function applyDelta(delta: TaskDelta) {
+    if (lastSequence.value === null || delta.sequence !== lastSequence.value + 1) {
+      if (lastSequence.value !== delta.sequence) void fetchList(false)
+      return
+    }
+    lastSequence.value = delta.sequence
+    useAppStore().applyStat(delta.stat)
+    if (!delta.removed.length && !delta.upserts.length) return
+    const map = liveSnapshot
+    for (const gid of delta.removed) map.delete(gid)
+    for (const row of delta.upserts) map.set(row.gid, hydrateRow(row))
+    publishSnapshot()
+  }
+  function applyDetail({ sequence, task, peers }: TaskDetail) {
+    if (
+      !taskDetailVisible.value ||
+      task.gid !== currentTaskGid.value ||
+      sequence <= detailSequence ||
+      sequence < (lastSequence.value ?? 0)
+    )
+      return
+    detailSequence = sequence
+    currentTaskDetail.value = markRaw(task)
+    updateCurrentTaskItem({ ...task, peers: peers ?? task.peers ?? [] })
+  }
   function applySnapshot(tasks: Aria2Task[]) {
-    liveSnapshot = tasks
+    liveSnapshot = new Map(tasks.map((task) => [task.gid, task]))
     publishSnapshot()
     refreshDetail()
   }
@@ -459,7 +523,7 @@ export const useTaskStore = defineStore('task', () => {
       do {
         refreshAgain = false
         try {
-          applySnapshot((await api.refreshTasks()).tasks)
+          applyFull(await api.refreshTasks())
         } catch (error) {
           logger.warn('TaskStore.fetchList', error)
         }
@@ -580,6 +644,8 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function showTaskDetail(task: Aria2Task) {
+    currentTaskDetail.value = null
+    detailSequence = lastSequence.value ?? 0
     updateCurrentTaskItem(task)
     currentTaskGid.value = task.gid
     taskDetailVisible.value = true
@@ -592,6 +658,7 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function hideTaskDetail() {
+    currentTaskDetail.value = null
     if (taskDetailVisible.value) taskDetailClosing.value = true
     taskDetailVisible.value = false
     api?.setDetailedTask?.(null).catch((error) => logger.debug('TaskStore.setDetailedTask', error))
@@ -610,6 +677,7 @@ export const useTaskStore = defineStore('task', () => {
 
   async function addUri(data: AddUriParams) {
     const gids = await api.addUri(data)
+    if (gids.length) createdCount.value++
     gids.forEach((gid) => useTaskSelectionStore().register(gid, true))
 
     const now = new Date().toISOString()
@@ -623,6 +691,7 @@ export const useTaskStore = defineStore('task', () => {
 
   async function addUriAtomic(data: { uris: string[]; options: Aria2EngineOptions }) {
     const gid = await api.addUriAtomic(data)
+    if (gid) createdCount.value++
     useTaskSelectionStore().register(gid, true)
     const now = new Date().toISOString()
     registerAddedAt(gid, now)
@@ -647,6 +716,7 @@ export const useTaskStore = defineStore('task', () => {
       ...(data.requestId ? { contexts: { [data.uri]: { requestId: data.requestId } } } : {}),
     })
     const gid = gids[0]
+    if (gid) createdCount.value++
 
     // Register birth timestamp
     const now = new Date().toISOString()
@@ -670,6 +740,7 @@ export const useTaskStore = defineStore('task', () => {
 
   async function addTorrent(data: { torrent: string; options: Aria2EngineOptions; requestId?: string }) {
     const gid = await api.addTorrent(data)
+    if (gid) createdCount.value++
     const now = new Date().toISOString()
     registerAddedAt(gid, now)
     const historyStore = useHistoryStore()
@@ -762,6 +833,12 @@ export const useTaskStore = defineStore('task', () => {
     changeCurrentList,
     fetchList,
     applySnapshot,
+    applyFull,
+    applyDelta,
+    applyDetail,
+    currentTaskDetail,
+    lastSequence,
+    createdCount,
     saveManualOrder,
     saveCurrentManualOrder,
     saveVisibleTaskOrder,

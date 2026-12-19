@@ -122,7 +122,7 @@ describe('TaskItem', () => {
       await nextTick()
       await wrapper.trigger('dblclick')
       expect(wrapper.emitted('open-file')).toHaveLength(1)
-      expect(wrapper.find('.task-drag-handle').exists()).toBe(false)
+      expect(wrapper.find('[data-task-drag-handle]').exists()).toBe(true)
       wrapper.unmount()
     },
   )

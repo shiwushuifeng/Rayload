@@ -103,6 +103,42 @@ export interface LanPairingInfo {
   fingerprint: string
 }
 
+export type LanDiagnosticCode =
+  | 'ok'
+  | 'invalid-address'
+  | 'permission-denied'
+  | 'subnet-mismatch'
+  | 'port-unreachable'
+  | 'service-unreachable'
+  | 'service-not-configured'
+  | 'invalid-credentials'
+  | 'fingerprint-mismatch'
+  | 'rejected'
+  | 'timed-out'
+  | 'cancelled'
+
+export interface LanProbe {
+  address: string
+  name: string
+  arch: string
+  deviceId: string
+  fingerprint: string
+  localAddress?: string
+  diagnostic: LanDiagnosticCode
+  detail?: string
+}
+
+export type PairJobState = 'pending' | 'paired' | 'rejected' | 'timed_out' | 'failed' | 'cancelled'
+
+export interface PairJobStatus {
+  jobId: string
+  state: PairJobState
+  diagnostic?: LanDiagnosticCode
+  detail?: string
+  result?: PairResult
+  remainingSecs: number
+}
+
 const TASK_STATUS_VALUES: readonly string[] = ['active', 'waiting', 'paused', 'error', 'complete', 'removed']
 
 function toTaskStatus(value: string): TaskStatus {
@@ -293,6 +329,36 @@ export const useLanStore = defineStore('lan', () => {
     return invoke('lan_pair_discovered', { address })
   }
 
+  function probe(address: string, username?: string, password?: string): Promise<LanProbe> {
+    return invoke<LanProbe>('lan_probe', {
+      address,
+      username: username || null,
+      password: password || null,
+    })
+  }
+
+  function startPairJob(
+    address: string,
+    username: string,
+    password: string,
+    expectedFingerprint?: string,
+  ): Promise<string> {
+    return invoke<string>('lan_pair_start', {
+      address,
+      username,
+      password,
+      expectedFingerprint: expectedFingerprint || null,
+    })
+  }
+
+  function pairJobStatus(jobId: string): Promise<PairJobStatus> {
+    return invoke<PairJobStatus>('lan_pair_status', { jobId })
+  }
+
+  function cancelPairJob(jobId: string): Promise<void> {
+    return invoke('lan_pair_cancel', { jobId })
+  }
+
   function pairRequests(): Promise<LanPairRequest[]> {
     return invoke<LanPairRequest[]>('lan_pair_requests')
   }
@@ -383,6 +449,10 @@ export const useLanStore = defineStore('lan', () => {
     stopStatusPolling,
     pair,
     pairDiscovered,
+    probe,
+    startPairJob,
+    pairJobStatus,
+    cancelPairJob,
     pairRequests,
     approvePair,
     rejectPair,

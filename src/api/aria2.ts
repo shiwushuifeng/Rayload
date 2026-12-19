@@ -10,7 +10,7 @@ import { changeKeysToCamelCase, formatOptionsForEngine } from '@shared/utils'
 import type {
   Aria2Task,
   Aria2RawGlobalStat,
-  TaskSnapshot,
+  TaskListSnapshot,
   Aria2Peer,
   Aria2EngineOptions,
   Aria2File,
@@ -117,8 +117,8 @@ export async function addBtPeers(params: { gid: string; peers: string[] }): Prom
 }
 
 /** Returns an engine snapshot read after this call. */
-export async function refreshTasks(): Promise<TaskSnapshot> {
-  return invoke<TaskSnapshot>('tasks_refresh')
+export async function refreshTasks(): Promise<TaskListSnapshot> {
+  return invoke<TaskListSnapshot>('tasks_refresh')
 }
 
 /** Fetches only active tasks (no waiting). */
@@ -331,7 +331,7 @@ export async function saveSession(): Promise<string> {
   return invoke<string>('aria2_save_session')
 }
 
-/** Names the task whose details are open, so snapshots carry all its files. */
+/** Selects the full task streamed on task:detail. */
 export async function setDetailedTask(gid: string | null): Promise<void> {
   return invoke<void>('tasks_set_detailed', { gid })
 }

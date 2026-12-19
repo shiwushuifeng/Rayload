@@ -1,7 +1,7 @@
 {
   "name": "rayload",
   "private": true,
-  "version": "1.0.5-beta.5",
+  "version": "1.0.5-beta.7",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,0 +1,59 @@
+.ai-panel {
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--m3-on-surface);
+  overflow-wrap: anywhere;
+}
+.ai-panel summary,
+.ai-panel button,
+.ai-panel input,
+.ai-panel select,
+.ai-panel label {
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
+  font: inherit;
+}
+.ai-panel summary {
+  line-height: 44px;
+  color: var(--m3-primary);
+  cursor: pointer;
+}
+.ai-panel fieldset,
+.ai-panel section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  margin: 6px 0;
+  border-radius: 16px;
+  border: 1px solid var(--m3-outline-variant);
+}
+.ai-panel input:not([type='checkbox']),
+.ai-panel select,
+.ai-panel button {
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--m3-outline-variant);
+  background: var(--m3-surface-container-high);
+  color: var(--m3-on-surface);
+}
+.ai-panel input:not([type='checkbox']),
+.ai-panel select {
+  display: block;
+  width: 100%;
+}
+.ai-panel input[type='checkbox'] {
+  vertical-align: middle;
+}
+.ai-panel button {
+  color: var(--m3-primary);
+  cursor: pointer;
+}
+.ai-panel button:disabled {
+  opacity: 0.5;
+}
+.ai-panel p {
+  margin: 4px 0;
+  color: var(--m3-on-surface-variant);
+}

@@ -237,7 +237,7 @@ export const resolveOpenTarget = async (task: Aria2Task): Promise<string> => {
   const { files, bittorrent, dir } = task
 
   // BT multi-file: the torrent creates a subdirectory under `dir`
-  if (bittorrent?.info?.name && files.length > 1) {
+  if (bittorrent?.info?.name && (task.filesTotal ?? files.length) > 1) {
     return await join(dir, bittorrent.info.name)
   }
 
