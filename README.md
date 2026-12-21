@@ -15,6 +15,7 @@ Built on Aria2 Next with a mobile-first interface, background downloads,
 share-to-download, a floating speed dashboard and a keep-awake mode.
 
 [<img src="https://img.shields.io/github/v/release/shiwushuifeng/Rayload?style=flat-square&label=release" alt="Latest release" />](https://github.com/shiwushuifeng/Rayload/releases/latest)
+[<img src="https://github.com/shiwushuifeng/Rayload/actions/workflows/release.yml/badge.svg" alt="Release workflow" />](https://github.com/shiwushuifeng/Rayload/actions/workflows/release.yml)
 <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+" />
 <img src="https://img.shields.io/badge/ABI-arm64--v8a-4C8BF5?style=flat-square" alt="arm64-v8a" />
 <img src="https://img.shields.io/badge/License-GPLv3-2EA44F?style=flat-square" alt="GPL-3.0 License" />
@@ -113,28 +114,28 @@ default, runs every protocol through one reliable engine, feels native on a
 phone, and grows through themes and plugins without losing its simplicity. See
 the [roadmap](ROADMAP.md) for what comes next.
 
-## v1.0.4.1 Highlights
+## v1.0.5 Highlights
 
-> Stable release. The earlier `1.0.4` build had already shipped as a beta, so
-> the fixed release carries the version `1.0.4.1`. All test builds are archived
-> in a single pre-release named `v1.0.4-beta`.
+> Stable release. AI-assisted search and download is experimental and remains
+> subject to change or removal; review the disclaimer above before enabling it.
 
-- **Swipe on a real device** works: left deletes, right pauses/resumes locally or
-  sends a remote task back to this device, and finished files share from the same
-  gesture.
-- **Advanced checksums**: MD5, SHA-1, SHA-256, SHA-512, BLAKE3, SM3 and CRC32 in
-  one pass, a SQLite cache keyed by size and mtime, cancellation, checksum export,
-  per-file torrent checks and published-digest lookup through GitHub and CIRCL.
-- **Plugin import repaired** end to end: `content://` URIs from the Android file
-  picker, name normalisation, namespaced script entries and the line-JSON protocol.
-- **One device colour** derived from the device identity, identical in settings,
-  the task rail, the detail page and the color picker.
-- **Responsive layout**: settings tabs on phones, two columns on tablets, 1120px
-  cap on wide screens, a single-row bottom bar and side-by-side tablet charts.
-- **Storage tools**: clear the download cache and analyse storage usage from the
-  statistics page; finished APKs install and finished media preview in one tap.
-- **`ray` CLI** is scriptable: stable exit codes, `--json`, batch `add`, and a new
-  `watch` command.
+- **LAN connection wizard**: pair devices with a code or QR flow, check
+  fingerprints, then push tasks and view live statistics from paired devices.
+- **Web File Transfer**: open a browser on the phone or a computer on the same
+  network and transfer files in both directions through a pairing code and a
+  session cookie. The Web Transfer entry can be disabled in navigation settings.
+- **AI download (test)**: describe a request, pick a candidate from the
+  configured resource sources, and confirm before downloading. Download URLs
+  come only from source results, never from model output. OpenAI-compatible,
+  Anthropic, Azure OpenAI and Alibaba Cloud DashScope providers are supported,
+  and API keys are protected by Android Keystore + AES-GCM.
+- **First-download orb guide**: the floating speed orb can offer a one-time
+  enable guide after the first download; it is off by default.
+- **Smaller IPC payloads**: task snapshots now send incremental updates and a
+  compact task-row projection instead of the full task list on every tick.
+- **UI and reliability fixes**: 44px minimum touch targets, the AI settings
+  checkbox layout, the About panel, Android `content://` handling for Web
+  transfer and opening the download folder from Web transfer.
 
 ## Features
 
@@ -148,6 +149,16 @@ the [roadmap](ROADMAP.md) for what comes next.
 - Tracker management, peer blocklists, DHT, PEX, LPD and encrypted transport.
 - SHA-256 verification and a recoverable file trash for downloaded files.
 
+### AI-assisted search (test)
+
+- Describe a download in natural language, inspect candidates from the
+  configured resource sources, and confirm before adding a task.
+- Manage multiple sources, including a GitHub Releases preset, and use
+  OpenAI-compatible, Anthropic, Azure OpenAI or Alibaba Cloud DashScope
+  providers. API keys are protected by Android Keystore + AES-GCM.
+- AI-assisted search is experimental and may change or be removed; see the
+  disclaimer above.
+
 ### Mobile experience
 
 - Seamless infinite-scroll task list with full and compact display modes.
@@ -158,6 +169,11 @@ the [roadmap](ROADMAP.md) for what comes next.
   active task count; respects reduced-motion settings.
 - Share-to-download from browsers and other apps, with files saved to the public
   `Download/Rayload` folder by default.
+- LAN connection wizard with code/QR pairing, remote task push and live
+  paired-device statistics.
+- Web File Transfer on port 6767: a browser on the same network can upload and
+  download files after pairing with a code and session cookie; the navigation
+  entry can be hidden.
 
 ### Android integration
 
@@ -188,18 +204,24 @@ the [roadmap](ROADMAP.md) for what comes next.
 
 ## Editions
 
+GitHub Releases publishes the ARM64 editions below; asset names include the
+release version. The expanded matrix is built by the release workflow on the
+next `v*` tag. The current `v1.0.5` release predates it and provides the Full
+ARM64 APK (`Rayload-1.0.5-android-arm64-v8a.apk`) and the Linux CLI.
+
 | Edition | Artifact | Best for |
 | --- | --- | --- |
-| Full (ARM64) — **recommended** | `Rayload-1.0.4.1-full-arm64.apk` | Almost every modern phone and tablet: mutual LAN pairing, remote tasks, the JSON plugin engine. |
-| Lite (ARM64) | `Rayload-1.0.4.1-lite-arm64.apk` | Core downloader only; no LAN pairing or plugin engine, smallest install. |
-| Full (x86_64) | `Rayload-1.0.4.1-full-x86_64.apk` | x86_64 tablets, Android emulators and test devices. |
-| F-Droid (ARM64) | `Rayload-1.0.4.1-fdroid-arm64.apk` | Separate application ID so it installs next to the main build; no GitHub updater. |
-| Demo (ARM64) | `Rayload-1.0.4.1-demo-arm64.apk` | Bundled sample data for screenshots and demos. |
-| CLI (Linux x86_64) | `rayload-cli-v1.0.4.1-linux-x86_64.tar.gz` | NAS, home servers and headless Linux boxes managed over SSH. |
+| Full (ARM64) — **recommended** | `Rayload-<version>-full-arm64.apk` | Almost every modern phone and tablet: mutual LAN pairing, Web File Transfer, AI download and the JSON plugin engine. |
+| Lite (ARM64) | `Rayload-<version>-lite-arm64.apk` | Core downloader without LAN pairing, Web File Transfer or plugin engine; smallest install. |
+| F-Droid flavor (ARM64) | `Rayload-<version>-fdroid-arm64.apk` | Separate application ID so it installs next to the main build; no GitHub updater. Official F-Droid listing is still pending. |
+| Demo (ARM64) | `Rayload-<version>-demo-arm64.apk` | Bundled sample data for screenshots and demos. |
+| CLI (Linux x86_64) | `rayload-cli-v<version>-linux-x86_64.tar.gz` | NAS, home servers and headless Linux boxes managed over SSH. |
 
-The **Full ARM64** build is recommended for most users; pick x86_64 only for
-emulators or x86_64 tablets. The step-by-step chooser, checksum verification and
-CLI install live in [docs/DOWNLOAD.md](./docs/DOWNLOAD.md).
+The **Full ARM64** build is recommended for most users. The x86_64 Full build is
+supported for emulators and x86_64 tablets, but it requires a local x86_64 Aria2
+engine and is not part of the CI release set yet. The step-by-step chooser,
+checksum verification and CLI install live in
+[docs/DOWNLOAD.md](./docs/DOWNLOAD.md).
 
 ## Installation
 
@@ -217,16 +239,22 @@ Release artifacts:
 
 | Artifact | Purpose |
 | --- | --- |
-| `Rayload-v1.0.4-lite-arm64.apk` | Lite ARM64 build (core downloader) |
-| `Rayload-v1.0.4-full-arm64.apk` | Full ARM64 build with LAN and plugin engine |
-| `Rayload-v1.0.4-full-x86_64.apk` | Full x86_64 build (x86 devices and emulators) |
-| `Rayload-v1.0.4-fdroid-arm64.apk` | F-Droid ARM64 build with store-managed updates |
-| `rayload-cli-v1.0.4-linux-x86_64.tar.gz` | Linux headless CLI (`ray`, `rayload` and YAML example) |
-| `SHA256SUMS-v1.0.4.txt` | SHA-256 checksums for all release artifacts |
+| `Rayload-<version>-full-arm64.apk` | Full ARM64 build with LAN, Web File Transfer, AI download and plugin engine |
+| `Rayload-<version>-lite-arm64.apk` | Lite ARM64 build (core downloader) |
+| `Rayload-<version>-fdroid-arm64.apk` | F-Droid flavor ARM64 build (separate application ID) |
+| `Rayload-<version>-demo-arm64.apk` | Demo ARM64 build with bundled sample data |
+| `rayload-cli-v<version>-linux-x86_64.tar.gz` | Linux headless CLI (`ray`, `rayload` and YAML example) |
+| `SHA256SUMS-v<version>.txt` | SHA-256 checksums for all release artifacts |
+
+The expanded release matrix is described under
+[Continuous integration](#continuous-integration). The current `v1.0.5`
+release contains the Full ARM64 APK
+(`Rayload-1.0.5-android-arm64-v8a.apk`), its checksum and the Linux CLI
+archive.
 
 ### Quick start
 
-1. Download the latest APK from Releases and install it on an ARM64 or x86_64 device.
+1. Download the latest APK from Releases and install it on an ARM64 device.
 2. Grant all-files access and allow notifications so downloads can run in the
    background.
 3. Tap **+** or share a link from any browser to start your first download.
@@ -277,11 +305,24 @@ export NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
 
 pnpm install
 pnpm android:prepare
+
+# Lite (default): core downloader
 pnpm tauri android build --apk --target aarch64
+
+# Full: LAN pairing, Web File Transfer, AI download and the plugin engine
+pnpm tauri android build --apk --target aarch64 --features plugin_engine
+
+# F-Droid flavor: full features and a separate application ID
+RAYLOAD_FDROID=1 pnpm tauri android build --apk --target aarch64 --features fdroid,plugin_engine
+
+# Demo: bundled sample data
+VITE_RAYLOAD_DEMO=1 pnpm tauri android build --apk --target aarch64 --features plugin_engine
 ```
 
 Build a debug APK with `--debug`. Release signing is read from the local
 `signing/keystore.properties` file; keystores and passwords are never committed.
+The F-Droid flavor is signed with the Rayload release key here; it uses a
+separate application ID and does not include the GitHub self-updater.
 
 ### Headless CLI
 
@@ -321,6 +362,20 @@ npx vue-tsc --noEmit
 cargo test --manifest-path src-tauri/Cargo.toml --workspace --all-targets
 ```
 
+## Continuous integration
+
+The [Release workflow](./.github/workflows/release.yml) runs on every `v*` tag
+and can be started manually from the Actions tab. It builds four ARM64 APK
+editions (Full, Lite, F-Droid flavor and Demo) plus the Linux x86_64 CLI in
+parallel, signs the APKs with the repository signing secrets, generates
+per-file SHA-256 checksums, and publishes one GitHub Release with an aggregate
+`SHA256SUMS-v<version>.txt` file. Manual runs and runs without signing secrets
+only produce workflow artifacts and never publish a release.
+
+Signed releases require the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEYSTORE_PASSWORD` repository secrets. The x86_64 Full build is not
+part of this workflow yet because its Aria2 engine must be built separately.
+
 ## Project structure
 
 ### Architecture
@@ -340,6 +395,7 @@ src-tauri/gen/android/       Customized Android Studio project
 src-tauri/locales/           Native JSON translations
 src/shared/locales/          Frontend JSON translations
 scripts/android/             Android Kotlin source templates
+.github/workflows/           Release and CI workflow
 docs/screenshots/            README screenshots
 ROADMAP.md                   Product and engineering roadmap
 ```
@@ -437,20 +493,23 @@ Rayload 是 Rayburst 的独立非官方 Android 移植版，仅专注于 Android
 引擎处理所有协议，提供原生移动端体验，并通过主题与插件持续扩展。未来计划见
 [路线图](ROADMAP.md)。
 
-### v1.0.4 Beta 更新亮点
+### v1.0.5 更新亮点
 
-> Beta 预览版：仅用于局域网与多设备功能测试，已知问题仍在修复；生产环境请继续使用 `v1.0.3`，稳定版修复完成后发布。
+> 稳定版。AI 辅助搜索与下载属于测试功能，可能随时调整或移除；启用前请阅读上方免责声明。
 
-- 双向局域网配对：双方确认设备与指纹并互相保存，任意一方都能推送任务、
-  查看实时统计。
-- 任务列表汇总已配对设备的远程任务，支持暂停、继续与删除，并显示离线状态。
-- 数据统计页新增“本机”与“全部设备”两个 Tab，展示各设备实时速度与活动任务数。
-- 声明式 JSON 插件引入权限沙箱：风险分级授权、域名白名单与请求头强制剥离
-  在 Rust 宿主内再次校验。
-- 重构后的 `ray` CLI 让 Linux NAS/服务器变成无头下载控制台：YAML 配置、
-  守护进程、systemd 与任务控制。
-- 拆分为轻量版、完整版与 F-Droid 版；F-Droid 版使用独立包名，并彻底移除
-  GitHub 自更新。
+- **局域网连接向导**：通过配对码或扫码发现并连接设备，核对指纹后推送任务、
+  查看已配对设备的实时统计。
+- **Web 文件互传**：同一局域网内的手机或电脑浏览器可通过配对码与会话 Cookie
+  双向传输文件；导航栏中的“Web 互传”入口可以关闭。
+- **AI 下载（测试）**：描述需求后从已配置资源源中选择候选项，确认后再下载。
+  下载地址只来自资源源结果，不直接使用模型输出。支持 OpenAI 兼容接口、
+  Anthropic、Azure OpenAI 与阿里云 DashScope，API 密钥使用 Android Keystore +
+  AES-GCM 保护。
+- **首次下载悬浮球引导**：首次下载完成后可一次性提示开启悬浮速度球，默认关闭。
+- **更轻的 IPC 负载**：任务快照改为增量更新与精简任务行投影，不再每次全量发送
+  任务列表。
+- **界面与稳定性修复**：44px 最小触控目标、AI 设置复选框布局、关于面板、
+  Web 互传的 Android `content://` 文件处理，以及从 Web 互传打开下载目录。
 
 ### 截图
 
@@ -470,21 +529,27 @@ Rayload 是 Rayburst 的独立非官方 Android 移植版，仅专注于 Android
 - **一个引擎下载所有链接**：HTTP/HTTPS、FTP、BitTorrent、磁力链、Metalink、ED2K。
 - **为手机而生**：浏览器分享即下载、后台前台服务、通知栏暂停/继续、悬浮速度球与不息屏挂机。
 - **隐私优先**：无账号、无遥测、无云端中转；本地 Aria2 JSON-RPC 带鉴权并仅绑定本机。
-- **多端互联**：双向配对、指纹核对、跨端推任务与全部设备实时统计。
+- **AI 下载（测试）**：描述需求后从已配置资源源中挑选候选并确认下载，下载地址只来自资源源结果，不直接使用模型输出；支持 OpenAI 兼容接口、Anthropic、Azure OpenAI 与阿里云 DashScope，API 密钥通过 Android Keystore + AES-GCM 保护。
+- **多端互联**：双向配对、指纹核对、跨端推任务与全部设备实时统计，以及同一局域网内通过配对码和会话 Cookie 与浏览器互传文件。
 - **可扩展**：JSON 插件规则、分级权限授权、域名白名单，以及面向服务器的 `ray` CLI。
 - **顺手好用**：无限滚动任务列表、完整/紧凑卡片、限速与定时限速、种子文件全选、回收站、主题与底部导航自定义。
 
 ### 发行版选择
 
+GitHub Releases 发布以下 ARM64 版本，产物名称包含版本号。扩展后的构建矩阵会在下一个
+`v*` 标签由发布工作流构建；当前 `v1.0.5` 正式版早于该矩阵，仅提供完整版 ARM64 APK
+（`Rayload-1.0.5-android-arm64-v8a.apk`）与 Linux CLI。
+
 | 发行版 | 产物 | 适用人群 |
 | --- | --- | --- |
-| 轻量版（ARM64） | `Rayload-v1.0.4-lite-arm64.apk` | 只需要核心下载功能、希望安装包更小的手机与平板。 |
-| 完整版（ARM64） | `Rayload-v1.0.4-full-arm64.apk` | 需要双向局域网配对、远程任务与 JSON 插件引擎的用户；推荐大多数用户选择。 |
-| 完整版（x86_64） | `Rayload-v1.0.4-full-x86_64.apk` | x86_64 平板、Android 模拟器与测试设备。 |
-| F-Droid 版（ARM64） | `Rayload-v1.0.4-fdroid-arm64.apk` | 希望由 F-Droid 客户端管理更新；独立包名，不含 GitHub 自更新。 |
-| CLI 版（Linux x86_64） | `rayload-cli-v1.0.4-linux-x86_64.tar.gz` | NAS、家庭服务器与通过 SSH 管理的无头 Linux 主机。 |
+| 完整版（ARM64） | `Rayload-<version>-full-arm64.apk` | 需要双向局域网配对、Web 文件互传、AI 下载与 JSON 插件引擎的用户；推荐大多数用户选择。 |
+| 轻量版（ARM64） | `Rayload-<version>-lite-arm64.apk` | 只需要核心下载功能、希望安装包更小的手机与平板。 |
+| F-Droid 版本（ARM64） | `Rayload-<version>-fdroid-arm64.apk` | 使用独立包名，可与主版本同时安装；不含 GitHub 自更新。官方 F-Droid 仓库收录仍在等待中。 |
+| 演示版（ARM64） | `Rayload-<version>-demo-arm64.apk` | 内置示例数据，用于截图与演示。 |
+| CLI 版（Linux x86_64） | `rayload-cli-v<version>-linux-x86_64.tar.gz` | NAS、家庭服务器与通过 SSH 管理的无头 Linux 主机。 |
 
-轻量版保留同一套下载引擎，但移除局域网配对与插件引擎。
+**完整版（ARM64）** 推荐大多数用户使用。x86_64 完整版仍支持模拟器和 x86_64 平板，
+但需要本地自行构建 x86_64 Aria2 引擎，目前暂未纳入 CI 发布矩阵。
 
 ### 安装
 
@@ -502,16 +567,19 @@ Rayload 是 Rayburst 的独立非官方 Android 移植版，仅专注于 Android
 
 | 附件 | 用途 |
 | --- | --- |
-| `Rayload-v1.0.4-lite-arm64.apk` | ARM64 轻量包（核心下载功能） |
-| `Rayload-v1.0.4-full-arm64.apk` | 含局域网与插件引擎的 ARM64 完整包 |
-| `Rayload-v1.0.4-full-x86_64.apk` | x86_64 完整包（x86 设备与模拟器） |
-| `Rayload-v1.0.4-fdroid-arm64.apk` | F-Droid ARM64 包（由商店管理更新） |
-| `rayload-cli-v1.0.4-linux-x86_64.tar.gz` | Linux 无界面 CLI（含 `ray`、`rayload` 与 YAML 示例） |
-| `SHA256SUMS-v1.0.4.txt` | 全部发行产物的 SHA-256 校验值 |
+| `Rayload-<version>-full-arm64.apk` | 含局域网、Web 文件互传、AI 下载与插件引擎的 ARM64 完整包 |
+| `Rayload-<version>-lite-arm64.apk` | ARM64 轻量包（核心下载功能） |
+| `Rayload-<version>-fdroid-arm64.apk` | F-Droid 版本 ARM64 包（独立包名） |
+| `Rayload-<version>-demo-arm64.apk` | 内置示例数据的 ARM64 演示包 |
+| `rayload-cli-v<version>-linux-x86_64.tar.gz` | Linux 无界面 CLI（含 `ray`、`rayload` 与 YAML 示例） |
+| `SHA256SUMS-v<version>.txt` | 全部发行产物的 SHA-256 校验值 |
+
+完整发布矩阵见[持续集成](#持续集成)。当前 `v1.0.5` 正式版包含完整版 ARM64 APK
+（`Rayload-1.0.5-android-arm64-v8a.apk`）、其校验文件与 Linux CLI 压缩包。
 
 #### 快速开始
 
-1. 从 Releases 下载最新 APK，并安装到 ARM64 或 x86_64 设备。
+1. 从 Releases 下载最新 APK，并安装到 ARM64 设备。
 2. 授予“所有文件访问权限”并允许通知，以便后台下载正常运行。
 3. 点击 **+**，或从任意浏览器分享链接，开始第一个下载任务。
 
@@ -543,12 +611,25 @@ export NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
 
 pnpm install
 pnpm android:prepare
+
+# 轻量版（默认）：核心下载功能
 pnpm tauri android build --apk --target aarch64
+
+# 完整版：局域网配对、Web 文件互传、AI 下载与插件引擎
+pnpm tauri android build --apk --target aarch64 --features plugin_engine
+
+# F-Droid 版本：完整功能与独立应用包名
+RAYLOAD_FDROID=1 pnpm tauri android build --apk --target aarch64 --features fdroid,plugin_engine
+
+# 演示版：内置示例数据
+VITE_RAYLOAD_DEMO=1 pnpm tauri android build --apk --target aarch64 --features plugin_engine
 ```
 
 调试包追加 `--debug`。Release 签名从本地 `signing/keystore.properties` 读取，
 密钥库和密码不会提交到 Git。定制的 Android Studio 工程位于
 `src-tauri/gen/android`，不要重新执行 `tauri android init`。
+这里的 F-Droid 版本使用 Rayload 发布密钥签名，使用独立应用包名，不包含 GitHub
+自更新。
 
 ### 质量检查
 
@@ -560,6 +641,19 @@ pnpm test
 npx vue-tsc --noEmit
 cargo test --manifest-path src-tauri/Cargo.toml --workspace --all-targets
 ```
+
+### 持续集成
+
+[Release 工作流](./.github/workflows/release.yml) 在推送 `v*` 标签时运行，也可在
+Actions 页面手动触发。它会并行构建四个 ARM64 APK 版本（完整版、轻量版、F-Droid
+版本与演示版）以及 Linux x86_64 CLI，使用仓库中的签名密钥签署 APK、生成每个文件
+的 SHA-256 校验值，并在签名配置齐全时发布 GitHub Release 与汇总的
+`SHA256SUMS-v<版本>.txt`。手动运行或缺少签名密钥时只生成工作流附件，不会发布
+Release。
+
+签名发布需要配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEY_ALIAS` 和
+`ANDROID_KEYSTORE_PASSWORD` 三个仓库 Secret。x86_64 完整版暂未纳入该工作流，
+因为它的 Aria2 引擎需要单独构建。
 
 ### 项目结构
 
@@ -578,6 +672,7 @@ src-tauri/gen/android/       定制 Android Studio 工程
 src-tauri/locales/           原生 JSON 翻译
 src/shared/locales/          前端 JSON 翻译
 scripts/android/             Android Kotlin 源模板
+.github/workflows/           发布与 CI 工作流
 docs/screenshots/            README 截图
 ROADMAP.md                   产品与工程路线图
 ```

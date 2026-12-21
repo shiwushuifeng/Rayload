@@ -7,6 +7,10 @@ name: Release
 #
 # Without those secrets the build still runs and produces an unsigned APK, but
 # the GitHub Release step is skipped so an unsigned package is never published.
+#
+# Tag pushes build all Android editions (full/lite/fdroid/demo, arm64) and the
+# Linux CLI in parallel, then one publish job uploads every asset with an
+# aggregate SHA256SUMS-v<version>.txt file.
 on:
   push:
     tags:
@@ -23,9 +27,29 @@ concurrency:
 
 jobs:
   android:
-    name: Build Android APK
+    name: Build Android APK (${{ matrix.variant }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full-arm64
+            features: plugin_engine
+            fdroid: '0'
+            demo: '0'
+          - variant: lite-arm64
+            features: ''
+            fdroid: '0'
+            demo: '0'
+          - variant: fdroid-arm64
+            features: fdroid,plugin_engine
+            fdroid: '1'
+            demo: '0'
+          - variant: demo-arm64
+            features: plugin_engine
+            fdroid: '0'
+            demo: '1'
 
     steps:
       - name: Check out repository
@@ -150,14 +174,23 @@ jobs:
           echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Release version: $VERSION"
 
-      # `plugin_engine` must be enabled: without it the build hides the LAN and
-      # plugin entries, so the APK would ship with missing features.
+      # Lite is the default Cargo feature set; full, F-Droid and demo builds
+      # opt into plugin_engine so the LAN and plugin entries stay available.
       - name: Build release APK
         env:
           RAYLOAD_VERSION_NAME: ${{ env.RELEASE_VERSION }}
-        run: pnpm tauri android build --apk --target aarch64 --features plugin_engine
+          RAYLOAD_FDROID: ${{ matrix.fdroid }}
+          VITE_RAYLOAD_DEMO: ${{ matrix.demo }}
+        run: |
+          if [ -n "${{ matrix.features }}" ]; then
+            pnpm tauri android build --apk --target aarch64 --features "${{ matrix.features }}"
+          else
+            pnpm tauri android build --apk --target aarch64
+          fi
 
       - name: Collect APK and checksum
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
           VERSION="${RELEASE_VERSION:?release version was not resolved}"
 
@@ -185,7 +218,7 @@ jobs:
             exit 1
           fi
 
-          OUTPUT="Rayload-${VERSION}-android-arm64-v8a.apk"
+          OUTPUT="Rayload-${VERSION}-${VARIANT}.apk"
           cp "$APK" "$OUTPUT"
           sha256sum "$OUTPUT" > "$OUTPUT.sha256"
           echo "APK_PATH=$OUTPUT" >> "$GITHUB_ENV"
@@ -194,24 +227,11 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rayload-android-apk
+          name: rayload-android-${{ matrix.variant }}
           path: |
             ${{ env.APK_PATH }}
             ${{ env.APK_PATH }}.sha256
           if-no-files-found: error
-
-      # Publishing needs both a tag push and working signing secrets, so a
-      # manual run or a secret-less run can never ship an unsigned package.
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') && env.SIGNING_ENABLED == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            ${{ env.APK_PATH }}
-            ${{ env.APK_PATH }}.sha256
-          generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          fail_on_unmatched_files: true
 
   # The headless CLI links the same crate as the app, so it needs the Tauri
   # system libraries even though it never opens a window. It is built on Linux
@@ -305,12 +325,66 @@ jobs:
             ${{ env.CLI_PATH }}.sha256
           if-no-files-found: error
 
-      - name: Publish CLI to the Release
-        if: startsWith(github.ref, 'refs/tags/')
+  # Publishing needs a tag push, every build job, and working signing secrets,
+  # so a manual or secret-less run can never ship an unsigned package.
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs:
+      - android
+      - cli
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Detect signing configuration
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "SIGNING_ENABLED=false" >> "$GITHUB_ENV"
+            echo "::warning::Signing secrets are missing; built APKs are unsigned and nothing is published."
+          else
+            echo "SIGNING_ENABLED=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Resolve release version and verify assets
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          for variant in full-arm64 lite-arm64 fdroid-arm64 demo-arm64; do
+            test -f "dist/Rayload-${VERSION}-${variant}.apk"
+          done
+          test -f "dist/rayload-cli-v${VERSION}-linux-x86_64.tar.gz"
+          ls -l dist
+
+      - name: Generate checksum manifest
+        if: env.SIGNING_ENABLED == 'true'
+        run: |
+          VERSION="${RELEASE_VERSION:?release version was not resolved}"
+          cd dist
+          shopt -s nullglob
+          ASSETS=( *.apk *.tar.gz )
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No release assets were downloaded." >&2
+            exit 1
+          fi
+          sha256sum "${ASSETS[@]}" > "SHA256SUMS-v${VERSION}.txt"
+          cat "SHA256SUMS-v${VERSION}.txt"
+
+      - name: Publish GitHub Release
+        if: env.SIGNING_ENABLED == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            ${{ env.CLI_PATH }}
-            ${{ env.CLI_PATH }}.sha256
+          files: dist/*
+          generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true

@@ -45,16 +45,24 @@ AI 功能（测试）：AI 辅助搜索与下载功能仍处于测试阶段，�
 资源源条款和第三方权利的责任均由用户自行承担。Rayload 及其维护者不对 AI
 生成结果或第三方内容提供保证，亦不承担因使用上述功能产生的任何法律责任。
 
-## v1.0.4 更新亮点
+## v1.0.5 更新亮点
 
-- 双向局域网配对：双方确认设备与指纹并互相保存，任意一方都能推送任务、
-  查看实时统计。
-- 任务列表汇总已配对设备的远程任务，支持暂停、继续与删除，并显示离线状态。
-- 数据统计页新增“本机”与“全部设备”两个 Tab，展示各设备实时速度与活动任务数。
-- JSON 插件权限沙箱：风险分级授权、域名白名单与请求头强制剥离。
-- `ray` CLI 支持 YAML 配置、守护进程、systemd 与终端任务控制。
-- 拆分为轻量版、完整版与 F-Droid 版；F-Droid 版使用独立包名，并彻底移除
-  GitHub 自更新。
+> 稳定版。AI 辅助搜索与下载属于测试功能，可能随时调整或移除；启用前请阅读
+> 上方免责声明。
+
+- **局域网连接向导**：通过配对码或扫码发现并连接设备，核对指纹后推送任务、
+  查看已配对设备的实时统计。
+- **Web 文件互传**：同一局域网内的手机或电脑浏览器可通过配对码与会话 Cookie
+  双向传输文件；导航栏中的“Web 互传”入口可以关闭。
+- **AI 下载（测试）**：描述需求后从已配置资源源中选择候选项，确认后再下载。
+  下载地址只来自资源源结果，不直接使用模型输出。支持 OpenAI 兼容接口、
+  Anthropic、Azure OpenAI 与阿里云 DashScope，API 密钥使用 Android Keystore +
+  AES-GCM 保护。
+- **首次下载悬浮球引导**：首次下载完成后可一次性提示开启悬浮速度球，默认关闭。
+- **更轻的 IPC 负载**：任务快照改为增量更新与精简任务行投影，不再每次全量发送
+  任务列表。
+- **界面与稳定性修复**：44px 最小触控目标、AI 设置复选框布局、关于面板、
+  Web 互传的 Android `content://` 文件处理，以及从 Web 互传打开下载目录。
 
 ## 平台要求
 
@@ -69,12 +77,17 @@ AI 功能（测试）：AI 辅助搜索与下载功能仍处于测试阶段，�
 
 | 附件 | 用途 |
 | --- | --- |
-| `Rayload-v1.0.4-lite-arm64.apk` | ARM64 轻量包（核心下载功能） |
-| `Rayload-v1.0.4-full-arm64.apk` | 含局域网与插件引擎的 ARM64 完整包 |
-| `Rayload-v1.0.4-full-x86_64.apk` | x86_64 完整包（x86 设备与模拟器） |
-| `Rayload-v1.0.4-fdroid-arm64.apk` | F-Droid ARM64 包（由商店管理更新） |
-| `rayload-cli-v1.0.4-linux-x86_64.tar.gz` | Linux 无界面 CLI（含 YAML 示例） |
-| `SHA256SUMS-v1.0.4.txt` | 全部发行产物的 SHA-256 校验值 |
+| `Rayload-<version>-full-arm64.apk` | 含局域网、Web 文件互传、AI 下载与插件引擎的 ARM64 完整包 |
+| `Rayload-<version>-lite-arm64.apk` | ARM64 轻量包（核心下载功能） |
+| `Rayload-<version>-fdroid-arm64.apk` | F-Droid 版本 ARM64 包（独立包名） |
+| `Rayload-<version>-demo-arm64.apk` | 内置示例数据的 ARM64 演示包 |
+| `rayload-cli-v<version>-linux-x86_64.tar.gz` | Linux 无界面 CLI（含 `ray`、`rayload` 与 YAML 示例） |
+| `SHA256SUMS-v<version>.txt` | 全部发行产物的 SHA-256 校验值 |
+
+扩展后的构建矩阵会在下一个 `v*` 标签由发布工作流构建；当前 `v1.0.5` 正式版早于
+该矩阵，仅提供完整版 ARM64 APK（`Rayload-1.0.5-android-arm64-v8a.apk`）、其校验
+文件与 Linux CLI 压缩包。x86_64 完整版仍支持从源码构建，但需要本地自行构建
+x86_64 Aria2 引擎，目前暂未纳入 CI 发布矩阵。
 
 Rayload 不支持桌面平台。标准 Google Chrome for Android 不能加载桌面扩展；
 需要浏览器联动时，请使用 Firefox Android 或支持扩展侧载的 Chromium 构建。
@@ -136,7 +149,18 @@ export NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
 ```bash
 pnpm install
 pnpm android:prepare
+
+# 轻量版（默认）：核心下载功能
 pnpm tauri android build --apk --target aarch64
+
+# 完整版：局域网配对、Web 文件互传、AI 下载与插件引擎
+pnpm tauri android build --apk --target aarch64 --features plugin_engine
+
+# F-Droid 版本：完整功能与独立应用包名
+RAYLOAD_FDROID=1 pnpm tauri android build --apk --target aarch64 --features fdroid,plugin_engine
+
+# 演示版：内置示例数据
+VITE_RAYLOAD_DEMO=1 pnpm tauri android build --apk --target aarch64 --features plugin_engine
 ```
 
 构建 Debug APK：
@@ -150,7 +174,8 @@ pnpm tauri android build --apk --target aarch64 --debug
 DocumentsUI 桥接和 Kotlin 入口。
 
 Release 签名从本地 `signing/keystore.properties` 读取。密钥库和签名密码不会
-提交到 Git。
+提交到 Git。F-Droid 版本使用 Rayload 发布密钥签名，使用独立应用包名，不包含
+GitHub 自更新。
 
 ### 质量检查
 
@@ -162,6 +187,19 @@ pnpm test
 npx vue-tsc --noEmit
 cargo test --manifest-path src-tauri/Cargo.toml --workspace --all-targets
 ```
+
+### 持续集成
+
+[Release 工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时运行，也可在
+Actions 页面手动触发。它会并行构建四个 ARM64 APK 版本（完整版、轻量版、F-Droid
+版本与演示版）以及 Linux x86_64 CLI，使用仓库中的签名密钥签署 APK、生成每个文件
+的 SHA-256 校验值，并在签名配置齐全时发布 GitHub Release 与汇总的
+`SHA256SUMS-v<版本>.txt`。手动运行或缺少签名密钥时只生成工作流附件，不会发布
+Release。
+
+签名发布需要配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEY_ALIAS` 和
+`ANDROID_KEYSTORE_PASSWORD` 三个仓库 Secret。x86_64 完整版暂未纳入该工作流，
+因为它的 Aria2 引擎需要单独构建。
 
 ## 浏览器 RPC 配置
 
@@ -184,6 +222,7 @@ src-tauri/gen/android/       定制 Android Studio 工程
 src-tauri/locales/           原生 JSON 翻译
 src/shared/locales/          前端 JSON 翻译
 scripts/android/             Android Kotlin 源模板
+.github/workflows/           CI 构建与发布工作流
 docs/screenshots/            README 截图
 ROADMAP.md                   产品与工程路线图
 ```
