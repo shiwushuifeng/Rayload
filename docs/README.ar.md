@@ -13,7 +13,21 @@
 
 Rayload نسخة Android مستقلة وغير رسمية مبنية على Rayburst، وتوفر واجهة للهاتف والمشاركة من النظام والتنزيل في الخلفية وخدمة Aria2 JSON-RPC محلية.
 
-## v1.0.2 Highlights
+## Latest release (v1.0.5)
+
+> Stable release. AI-assisted search and download is experimental (test) and may
+> change or be removed; see the full disclaimer and release notes in the
+> [English README](../README.md).
+
+- LAN connection wizard, Web File Transfer (port 6767), experimental AI download
+  (test), first-download floating orb guide, incremental IPC updates and 44px
+  touch targets.
+- Release matrix variants: `Rayload-<version>-full-arm64.apk` (recommended),
+  `lite-arm64`, `fdroid-arm64`, `demo-arm64`, and
+  `rayload-cli-v<version>-linux-x86_64.tar.gz` with `SHA256SUMS-v<version>.txt`.
+  See [Download Guide](DOWNLOAD.md).
+
+## Core Highlights
 
 - أُعيد بناء قائمة المهام بتمرير لا نهائي وبطاقات من سطرين بوضعي العرض الكامل والمضغوط.
 - أُضيفت لوحة إبقاء الشاشة مضاءة وكرّة سرعة ملتصقة بالحافة مع إحصاءات حية وتحكم جماعي وإعادة تشغيل المحرك.

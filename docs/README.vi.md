@@ -13,7 +13,21 @@
 
 Rayload là bản chuyển độc lập, không chính thức của Rayburst cho Android với giao diện di động, chia sẻ hệ thống, tải xuống nền và Aria2 JSON-RPC cục bộ.
 
-## v1.0.2 Highlights
+## Latest release (v1.0.5)
+
+> Stable release. AI-assisted search and download is experimental (test) and may
+> change or be removed; see the full disclaimer and release notes in the
+> [English README](../README.md).
+
+- LAN connection wizard, Web File Transfer (port 6767), experimental AI download
+  (test), first-download floating orb guide, incremental IPC updates and 44px
+  touch targets.
+- Release matrix variants: `Rayload-<version>-full-arm64.apk` (recommended),
+  `lite-arm64`, `fdroid-arm64`, `demo-arm64`, and
+  `rayload-cli-v<version>-linux-x86_64.tar.gz` with `SHA256SUMS-v<version>.txt`.
+  See [Download Guide](DOWNLOAD.md).
+
+## Core Highlights
 
 - Danh sách tác vụ được xây dựng lại với cuộn vô hạn và thẻ hai hàng ở chế độ đầy đủ và thu gọn.
 - Thêm bảng điều khiển giữ màn hình sáng và bong bóng tốc độ gắn cạnh, cùng thống kê trực tiếp, thao tác hàng loạt và khởi động lại engine.

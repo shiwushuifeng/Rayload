@@ -13,7 +13,21 @@
 
 Rayload to niezależny, nieoficjalny port Rayburst na Androida z mobilnym interfejsem, udostępnianiem systemowym, pobieraniem w tle i lokalnym Aria2 JSON-RPC.
 
-## v1.0.2 Highlights
+## Latest release (v1.0.5)
+
+> Stable release. AI-assisted search and download is experimental (test) and may
+> change or be removed; see the full disclaimer and release notes in the
+> [English README](../README.md).
+
+- LAN connection wizard, Web File Transfer (port 6767), experimental AI download
+  (test), first-download floating orb guide, incremental IPC updates and 44px
+  touch targets.
+- Release matrix variants: `Rayload-<version>-full-arm64.apk` (recommended),
+  `lite-arm64`, `fdroid-arm64`, `demo-arm64`, and
+  `rayload-cli-v<version>-linux-x86_64.tar.gz` with `SHA256SUMS-v<version>.txt`.
+  See [Download Guide](DOWNLOAD.md).
+
+## Core Highlights
 
 - Lista zadań została przebudowana z nieskończonym przewijaniem i dwuwierszowymi kartami w trybie pełnym i kompaktowym.
 - Dodano pulpit utrzymywania ekranu i przypiętą do krawędzi kulę prędkości z bieżącymi statystykami, akcjami zbiorczymi i restartem silnika.

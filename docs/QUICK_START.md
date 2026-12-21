@@ -7,21 +7,26 @@ download. / 安装 Rayload、授予必要权限，然后开始第一个下载任
 
 | Package | Use it for |
 | --- | --- |
-| `Rayload-*-arm64-full.apk` | Most ARM64 phones and tablets; includes LAN features |
-| `Rayload-*-arm64-lite.apk` | ARM64 devices that prefer a smaller package |
-| `Rayload-*-arm64-fdroid.apk` | F-Droid flavor with a separate package name and no in-app GitHub updater |
-| `Rayload-*-x86_64-full.apk` | x86_64 tablets, emulators and test devices |
+| `Rayload-<version>-full-arm64.apk` | Most ARM64 phones and tablets; includes LAN pairing, Web File Transfer, AI download (test) and plugin engine |
+| `Rayload-<version>-lite-arm64.apk` | ARM64 devices that prefer a smaller package without LAN pairing, Web File Transfer or plugin engine |
+| `Rayload-<version>-fdroid-arm64.apk` | F-Droid flavor with full features, a separate package name (`.fdroid`) and no in-app GitHub updater |
+| `Rayload-<version>-demo-arm64.apk` | ARM64 build with bundled sample data for demos and screenshots |
+
+> The expanded matrix is produced by the release workflow on the next `v*` tag.
+> The current `v1.0.5` release provides `Rayload-1.0.5-android-arm64-v8a.apk`
+> and the Linux CLI. The x86_64 Full build requires a local x86_64 Aria2 engine
+> and is not part of the CI release set yet.
 
 Release and debug APKs use different signing identities. Uninstall one before
 installing the other. / Release 与 Debug 签名不同，切换前请先卸载旧版本。
 
 ## 2. Install and grant permissions / 安装与授权
 
-1. Install the APK matching your device architecture.
+1. Install the APK matching your device.
 2. Allow **All files access** so downloads can be written to the public folder.
 3. Allow **notifications** for progress and pause/resume actions.
 4. Allow **battery optimization exemption** for long background downloads.
-5. On Android 17, allow **local network access** when you plan to use LAN pairing.
+5. On Android 17, allow **local network access** when you plan to use LAN pairing or Web File Transfer.
 
 The default download folder is `/storage/emulated/0/Download/Rayload`.
 
@@ -45,6 +50,7 @@ desktop extensions.
 
 ## Next steps / 下一步
 
+- [Download guide](DOWNLOAD.md) — pick the right variant and verify SHA-256 checksums.
 - [LAN networking guide](LAN_GUIDE.md) — pair two devices and push tasks.
 - [Plugin development guide](PLUGIN_DEVELOPMENT_GUIDE.md) — add cloud-drive parsing rules.
 - [Headless CLI manual](HEADLESS_CLI.md) — run Rayload on a NAS or server.
@@ -58,20 +64,24 @@ desktop extensions.
 
 | 安装包 | 适用场景 |
 | --- | --- |
-| `Rayload-*-arm64-full.apk` | 绝大多数 ARM64 手机与平板，包含局域网功能 |
-| `Rayload-*-arm64-lite.apk` | 希望安装包更小的 ARM64 设备 |
-| `Rayload-*-arm64-fdroid.apk` | F-Droid 版本，独立包名，移除应用内 GitHub 更新 |
-| `Rayload-*-x86_64-full.apk` | x86_64 平板、模拟器与测试设备 |
+| `Rayload-<version>-full-arm64.apk` | 绝大多数 ARM64 手机与平板；包含局域网配对、Web 文件互传、AI 下载（测试）与插件引擎 |
+| `Rayload-<version>-lite-arm64.apk` | 希望安装包更小的 ARM64 设备；不含局域网配对、Web 文件互传与插件引擎 |
+| `Rayload-<version>-fdroid-arm64.apk` | F-Droid 版本，完整功能、独立包名（`.fdroid`），移除应用内 GitHub 更新 |
+| `Rayload-<version>-demo-arm64.apk` | 内置示例数据的 ARM64 演示版，用于截图与演示 |
+
+> 扩展后的构建矩阵会在下一个 `v*` 标签由发布工作流产出；当前 `v1.0.5` 正式版
+> 提供 `Rayload-1.0.5-android-arm64-v8a.apk` 与 Linux CLI。x86_64 完整版需要本地
+> 构建 x86_64 Aria2 引擎，暂未纳入 CI 发布矩阵。
 
 Release 与 Debug 包签名不同，切换安装前请先卸载旧版本。
 
 ### 2. 安装与授权
 
-1. 安装与设备架构匹配的 APK。
+1. 安装匹配设备的 APK。
 2. 授予 **所有文件访问权限**，以便写入公共下载目录。
 3. 允许 **通知**，用于显示进度与暂停/继续按钮。
 4. 允许 **电池优化豁免**，保证长时间后台下载。
-5. Android 17 使用局域网配对时，允许 **局域网访问权限**。
+5. Android 17 使用局域网配对或 Web 文件互传时，允许 **局域网访问权限**。
 
 默认下载目录为 `/storage/emulated/0/Download/Rayload`。
 
@@ -94,6 +104,7 @@ Release 与 Debug 包签名不同，切换安装前请先卸载旧版本。
 
 ### 下一步
 
+- [下载与安装指南](DOWNLOAD.md)：选择发行版并校验 SHA-256。
 - [局域网互联指南](LAN_GUIDE.md)：双设备配对与跨端推任务。
 - [插件开发指南](PLUGIN_DEVELOPMENT_GUIDE.md)：编写网盘解析规则。
 - [CLI 命令行手册](HEADLESS_CLI.md)：在 NAS 或服务器上无头运行。

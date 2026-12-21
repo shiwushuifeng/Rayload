@@ -13,7 +13,21 @@
 
 Rayload は Rayburst を基にした独立・非公式の Android 版です。モバイル向け UI、共有、バックグラウンドダウンロード、ローカル Aria2 JSON-RPC を提供します。
 
-## v1.0.2 Highlights
+## Latest release (v1.0.5)
+
+> Stable release. AI-assisted search and download is experimental (test) and may
+> change or be removed; see the full disclaimer and release notes in the
+> [English README](../README.md).
+
+- LAN connection wizard, Web File Transfer (port 6767), experimental AI download
+  (test), first-download floating orb guide, incremental IPC updates and 44px
+  touch targets.
+- Release matrix variants: `Rayload-<version>-full-arm64.apk` (recommended),
+  `lite-arm64`, `fdroid-arm64`, `demo-arm64`, and
+  `rayload-cli-v<version>-linux-x86_64.tar.gz` with `SHA256SUMS-v<version>.txt`.
+  See [Download Guide](DOWNLOAD.md).
+
+## Core Highlights
 
 - タスク一覧を無限スクロールに変更し、標準とコンパクトの 2 種類の密度を持つ 2 行カードへ刷新しました。
 - 常時点灯ダッシュボードと、リアルタイム統計・一括操作・エンジン再起動を備えた画面端のスピードボールを追加しました。

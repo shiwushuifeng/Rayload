@@ -13,7 +13,21 @@
 
 Rayload 是 Rayburst 的獨立非官方 Android 移植版，專注於 Android 平台，提供行動介面、系統分享、背景下載與本機 Aria2 JSON-RPC。
 
-## v1.0.2 Highlights
+## Latest release (v1.0.5)
+
+> Stable release. AI-assisted search and download is experimental (test) and may
+> change or be removed; see the full disclaimer and release notes in the
+> [English README](../README.md).
+
+- LAN connection wizard, Web File Transfer (port 6767), experimental AI download
+  (test), first-download floating orb guide, incremental IPC updates and 44px
+  touch targets.
+- Release matrix variants: `Rayload-<version>-full-arm64.apk` (recommended),
+  `lite-arm64`, `fdroid-arm64`, `demo-arm64`, and
+  `rayload-cli-v<version>-linux-x86_64.tar.gz` with `SHA256SUMS-v<version>.txt`.
+  See [Download Guide](DOWNLOAD.md).
+
+## Core Highlights
 
 - 任務列表改為無限捲動，並重構為完整與精簡兩種密度的兩行卡片。
 - 新增不息屏掛機頁，以及具即時統計、批量控制與引擎重啟的貼邊懸浮球。
@@ -84,4 +98,4 @@ Rayload is an independent, unofficial port.
 
 > ⭐ 如果 Rayload 節省了你的時間，請給我們一個 Star，讓更多 Android 使用者發現它。
 
-> ❤️ 喜歡這個項目？歡迎 [贊助與支持 (Sponsor)](../SPONSOR.md)
+> ❤️ Like this project? [Sponsor Rayload](../SPONSOR.md)
