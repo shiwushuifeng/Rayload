@@ -26,6 +26,7 @@ mod navigation;
 #[cfg(feature = "plugin_engine")]
 pub mod plugin_host;
 pub mod plugin_policy;
+pub mod portable;
 mod proxy_bypass;
 mod resources;
 pub mod security;

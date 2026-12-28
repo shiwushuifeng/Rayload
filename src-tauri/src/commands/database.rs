@@ -9,11 +9,7 @@ use tauri::{AppHandle, Manager};
 /// Initialize storage in the native process; safe to call from any entry point.
 #[tauri::command]
 pub async fn database_initialize(app: AppHandle) -> Result<(), AppError> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| AppError::Io(e.to_string()))?
-        .join("history.db");
+    let path = crate::portable::resolve_app_config_dir(&app)?.join("history.db");
     app.state::<DatabaseState>().0.initialize(&path).await
 }
 
@@ -32,10 +28,7 @@ fn remove_database(directory: &Path) -> Result<(), AppError> {
 /// Shared by settings and recovery, always after explicit confirmation.
 #[tauri::command]
 pub async fn database_reset(app: AppHandle) -> Result<(), AppError> {
-    let directory = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| AppError::Io(e.to_string()))?;
+    let directory = crate::portable::resolve_app_config_dir(&app)?;
     app.state::<EngineSupervisor>()
         .stop(&app, EngineOperationCause::AppRelaunch, false)
         .await?;
