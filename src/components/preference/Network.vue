@@ -44,6 +44,7 @@ import PreferenceActionRegistration from './PreferenceActionRegistration.vue'
 import PreferenceHintLabel from './PreferenceHintLabel.vue'
 import UserAgentManager from './UserAgentManager.vue'
 import SiteRulesEditor from './SiteRulesEditor.vue'
+import MirrorAccelerationSection from './MirrorAccelerationSection.vue'
 import { SearchOutline } from '@vicons/ionicons5'
 
 const { t } = useI18n()
@@ -352,6 +353,7 @@ onMounted(() => {
           />
           <NText depth="3" class="pref-inline-note">{{ t('preferences.unit-seconds') }}</NText>
         </NFormItem>
+        <MirrorAccelerationSection />
       </NForm>
     </div>
     <UserAgentManager
