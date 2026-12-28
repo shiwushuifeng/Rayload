@@ -15,6 +15,7 @@ export interface DownloadsForm {
   [key: string]: unknown
   dir: string
   rememberSaveLocation: boolean
+  defaultWebDavTargetId: string
   fileCategoryEnabled: boolean
   fileCategories: FileCategory[]
   maxConcurrentDownloads: number
@@ -58,6 +59,7 @@ export function buildDownloadsForm(config: AppConfig, defaultDir: string = ''): 
   return {
     dir: config.dir || defaultDir,
     rememberSaveLocation: config.rememberSaveLocation ?? D.rememberSaveLocation,
+    defaultWebDavTargetId: config.defaultWebDavTargetId ?? D.defaultWebDavTargetId ?? '',
     fileCategoryEnabled: config.fileCategoryEnabled ?? D.fileCategoryEnabled,
     fileCategories:
       config.fileCategories && config.fileCategories.length > 0

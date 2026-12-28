@@ -52,6 +52,9 @@ pub enum AppError {
     /// History written by a newer release (schema version); left untouched.
     #[error("Database written by a newer version (schema {0})")]
     NewerDatabase(u32),
+    /// WebDAV target configuration, vault, or upload failure.
+    #[error("WebDAV error [{code}]: {message}")]
+    WebDav { code: String, message: String },
 }
 
 impl From<std::io::Error> for AppError {

@@ -45,6 +45,7 @@ import {
 } from 'naive-ui'
 import PreferenceActionRegistration from './PreferenceActionRegistration.vue'
 import PreferenceHintLabel from './PreferenceHintLabel.vue'
+import WebDavTargetsSection from './WebDavTargetsSection.vue'
 import DirectoryPopover from '@/components/common/DirectoryPopover.vue'
 import { usePreferenceLabelWidth } from '@/composables/usePreferenceLabelWidth'
 import { FolderOpenOutline } from '@vicons/ionicons5'
@@ -290,6 +291,7 @@ onMounted(async () => {
         <NFormItem :label="t('preferences.remember-save-location')">
           <NSwitch v-model:value="form.rememberSaveLocation" />
         </NFormItem>
+        <WebDavTargetsSection v-model:default-target-id="form.defaultWebDavTargetId" />
         <NFormItem :label="t('preferences.file-timestamp')">
           <NSelect
             :value="fileTimestampValue"
@@ -556,6 +558,13 @@ onMounted(async () => {
 
 .pref-control-file-timestamp {
   min-width: 200px;
+}
+
+@media (max-width: 768px) {
+  .pref-control-file-timestamp {
+    min-width: 0;
+    width: 100%;
+  }
 }
 
 .schedule-warn-enter-active,

@@ -26,6 +26,7 @@ import { usePlatform } from '@/composables/usePlatform'
 import { canOpenTaskContent, dragTaskContent } from '@/composables/useTaskContentOpen'
 import { useTaskFileMissing } from '@/composables/useTaskFileMissing'
 import TaskItemActions from './TaskItemActions.vue'
+import WebDavStatusBadge from './WebDavStatusBadge.vue'
 import TaskTextTransition from './TaskTextTransition.vue'
 import type { Aria2Task } from '@shared/types'
 import { friendlyErrorKind } from '@shared/utils/friendlyError'
@@ -277,6 +278,7 @@ const contentDraggable = computed(
           <span>{{ displayStatus }}</span>
         </span>
       </div>
+      <WebDavStatusBadge :gid="task.gid" />
       <div class="task-actions-row">
         <TaskItemActions
           :task="task"
@@ -539,7 +541,9 @@ const contentDraggable = computed(
 .task-actions-row {
   display: flex;
   justify-content: flex-end;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
   padding-top: 8px;
   border-top: 1px solid color-mix(in srgb, var(--m3-outline-variant) 60%, transparent);
 }

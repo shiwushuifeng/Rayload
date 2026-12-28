@@ -550,10 +550,12 @@ fn take_ed2k_search_dir(_app: &AppHandle, gid: &str) -> Option<PathBuf> {
 /// Forcefully remove a task by GID.
 #[tauri::command]
 pub async fn aria2_force_remove(
+    app: AppHandle,
     state: State<'_, TaskServiceState>,
     gid: String,
 ) -> Result<String, AppError> {
     log::info!("aria2:remove gid={gid}");
+    crate::services::webdav::on_task_removed(&app, &gid).await;
     state.0.force_remove(&gid).await
 }
 
@@ -758,6 +760,7 @@ pub async fn aria2_delete_task(
     gid: String,
     delete_mode: Option<crate::commands::fs::FileDeletionMode>,
 ) -> Result<(), AppError> {
+    crate::services::webdav::on_task_removed(&app, &gid).await;
     let protected = if delete_mode.is_some() {
         protected_download_directories(&app)?
     } else {
@@ -823,6 +826,7 @@ pub async fn aria2_batch_delete_tasks(
         HashSet::new()
     };
     for target in tasks {
+        crate::services::webdav::on_task_removed(&app, &target.gid).await;
         let operation = delete_task(
             &state.0,
             &history.0,
@@ -913,19 +917,23 @@ pub async fn aria2_save_session(state: State<'_, TaskServiceState>) -> Result<St
 /// Remove a completed/errored task record from aria2's download list.
 #[tauri::command]
 pub async fn aria2_remove_download_result(
+    app: AppHandle,
     state: State<'_, TaskServiceState>,
     gid: String,
 ) -> Result<String, AppError> {
+    crate::services::webdav::on_task_removed(&app, &gid).await;
     state.0.remove_download_result(&gid).await
 }
 
 /// Clear application history and purge completed engine results.
 #[tauri::command]
 pub async fn aria2_purge_task_records(
+    app: AppHandle,
     state: State<'_, TaskServiceState>,
     history: State<'_, DatabaseState>,
 ) -> Result<(), AppError> {
     log::info!("aria2:purge-results");
+    crate::services::webdav::on_purge_task_records(&app).await;
     history.0.clear_records(None).await?;
     if let Err(error) = state.0.purge_download_result().await {
         log::debug!("aria2:purge-results engine cleanup failed: {error}");

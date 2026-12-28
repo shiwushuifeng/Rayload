@@ -22,6 +22,7 @@ import {
   NIcon,
   NTag,
   NButton,
+  NProgress,
   NSwitch,
   NForm,
   NInput,
@@ -62,7 +63,10 @@ import UserAgentPopover from '@/components/common/UserAgentPopover.vue'
 import { renderDetailCopyableText } from './detail/TaskDetailShared'
 import { mediaStateLabel, canSelectMedia } from '@shared/utils/media'
 import { useTaskSelectionStore } from '@/stores/taskSelection'
+import { useWebDavStore } from '@/stores/webdav'
+import { useMirrorStore } from '@/stores/mirror'
 import TaskDetailActivity from './detail/TaskDetailActivity.vue'
+import WebDavStatusBadge from './WebDavStatusBadge.vue'
 import TaskDetailFiles from './detail/TaskDetailFiles.vue'
 import TaskDetailPeers from './detail/TaskDetailPeers.vue'
 import TaskDetailSources from './detail/TaskDetailSources.vue'
@@ -106,9 +110,56 @@ onBeforeUnmount(() => {
   taskStore.taskDetailVisible = false
 })
 const historyStore = useHistoryStore()
+const webdavStore = useWebDavStore()
+const mirrorStore = useMirrorStore()
+const mirrorCandidatesCount = ref(0)
+const mirrorRetrying = ref(false)
+const webdavUpload = computed(() => (props.task ? webdavStore.getUpload(props.task.gid) : undefined))
+const webdavPercent = computed(() => {
+  const u = webdavUpload.value
+  if (!u || u.localSize <= 0) return 0
+  return Math.min(100, Math.round((u.uploadedBytes / u.localSize) * 100))
+})
 const message = useAppMessage()
 const taskRef = computed(() => props.task)
 const taskPrimaryUrl = computed(() => props.task?.files?.[0]?.uris?.[0]?.uri ?? '')
+watch(
+  taskPrimaryUrl,
+  async (url) => {
+    if (!url) {
+      mirrorCandidatesCount.value = 0
+      return
+    }
+    try {
+      const list = await mirrorStore.matchUrl(url)
+      mirrorCandidatesCount.value = list.length
+    } catch {
+      mirrorCandidatesCount.value = 0
+    }
+  },
+  { immediate: true },
+)
+
+async function retryWithFastestMirror(): Promise<void> {
+  const current = props.task
+  const url = taskPrimaryUrl.value
+  if (!current || !url || mirrorRetrying.value) return
+  mirrorRetrying.value = true
+  try {
+    const best = await mirrorStore.probeAndPickBest(url)
+    if (!best) {
+      message.warning(t('mirror.probe-none-healthy'))
+      return
+    }
+    await replaceTaskUri({ gid: current.gid, uri: best.candidateUrl })
+    message.success(t('mirror.switched-toast', { name: best.mirrorName, ms: best.latencyMs }))
+    emit('retry', current)
+  } catch (error) {
+    message.error(getErrorMessage(error), { closable: true })
+  } finally {
+    mirrorRetrying.value = false
+  }
+}
 const rechecking = ref(false)
 const drawerWidth = computed(() => (isAndroid.value ? '92vw' : '61.8%'))
 
@@ -525,6 +576,47 @@ async function onFileRenamed() {
           </template>
         </div>
 
+        <div v-if="activeTab === 'details' && task && webdavUpload" key="webdav" class="tab-content detail-card">
+          <h3 class="detail-card-title">{{ t('webdav.section-title') }}</h3>
+          <div class="webdav-detail-body">
+            <WebDavStatusBadge :gid="task.gid" />
+            <NProgress
+              v-if="webdavUpload.state === 'uploading' || webdavUpload.state === 'verifying'"
+              type="line"
+              :percentage="webdavUpload.state === 'verifying' ? 100 : webdavPercent"
+              :processing="true"
+              :show-indicator="false"
+            />
+            <NDescriptions
+              :column="1"
+              label-placement="left"
+              :bordered="false"
+              size="small"
+              :label-style="{ width: '1px', whiteSpace: 'nowrap' }"
+            >
+              <NDescriptionsItem :label="t('webdav.destination-label')">
+                {{ webdavUpload.targetName }}
+              </NDescriptionsItem>
+              <NDescriptionsItem :label="t('webdav.field-remote-dir')">
+                <CopyableValue :value="webdavUpload.remoteDir" :label="t('webdav.field-remote-dir')" />
+              </NDescriptionsItem>
+              <NDescriptionsItem v-if="webdavUpload.remoteFilename" :label="t('task.task-name')">
+                <CopyableValue :value="webdavUpload.remoteFilename" :label="t('task.task-name')" />
+              </NDescriptionsItem>
+              <NDescriptionsItem v-if="webdavUpload.localSize > 0" :label="t('task.task-file-size')">
+                {{ bytesToSize(String(webdavUpload.uploadedBytes)) }} /
+                {{ bytesToSize(String(webdavUpload.localSize)) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem
+                v-if="webdavUpload.state === 'failed' && webdavUpload.errorMessage"
+                :label="t('task.status-error')"
+              >
+                <span class="webdav-detail-error">{{ webdavUpload.errorMessage }}</span>
+              </NDescriptionsItem>
+            </NDescriptions>
+          </div>
+        </div>
+
         <div v-if="activeTab === 'details'" key="activity" class="tab-content detail-card">
           <h3 class="detail-card-title">{{ t('task.section-transfer') }}</h3>
           <TaskDetailActivity :task="task" :transfer-summary="transferSummary" />
@@ -591,7 +683,23 @@ async function onFileRenamed() {
         </div>
 
         <div v-if="activeTab === 'details' && isURI" key="sources" class="tab-content detail-card">
-          <h3 class="detail-card-title">{{ t('task.task-tab-sources') }}</h3>
+          <div class="detail-card-head-row">
+            <h3 class="detail-card-title">{{ t('task.task-tab-sources') }}</h3>
+            <NButton
+              v-if="
+                task &&
+                mirrorCandidatesCount > 0 &&
+                (task.status === 'error' || task.status === 'paused' || task.status === 'removed')
+              "
+              size="small"
+              type="primary"
+              secondary
+              :loading="mirrorRetrying"
+              @click="retryWithFastestMirror"
+            >
+              {{ t('mirror.retry-via-mirror') }}
+            </NButton>
+          </div>
           <TaskDetailSources
             v-if="task && isURI"
             :task="task"
@@ -1187,13 +1295,51 @@ async function onFileRenamed() {
 .options-form {
   padding: 4px 0;
 }
+.detail-card-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.detail-card-head-row .detail-card-title {
+  margin-bottom: 0;
+}
+.webdav-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.webdav-detail-error {
+  color: var(--m3-error);
+  overflow-wrap: anywhere;
+}
 .detail-ua-row {
   display: flex;
   align-items: stretch;
   width: 100%;
+  min-width: 0;
 }
 .detail-ua-row :deep(.n-input) {
   flex: 1;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .options-form :deep(.n-form-item) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .options-form :deep(.n-form-item-label) {
+    width: auto !important;
+    padding-bottom: 4px;
+    text-align: left;
+  }
+  .options-form :deep(.n-form-item-blank) {
+    width: 100%;
+    min-width: 0;
+  }
 }
 .options-apply-bar {
   display: flex;

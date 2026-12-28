@@ -78,6 +78,20 @@ if (!manifest.includes('android:largeHeap="true"')) {
   manifest = manifest.replace('<application\n', '<application\n        android:largeHeap="true"\n')
 }
 
+if (!manifest.includes('android:fullBackupContent=')) {
+  manifest = manifest.replace(
+    'android:largeHeap="true"\n',
+    'android:largeHeap="true"\n        android:fullBackupContent="@xml/backup_rules"\n',
+  )
+}
+
+if (!manifest.includes('android:dataExtractionRules=')) {
+  manifest = manifest.replace(
+    'android:fullBackupContent="@xml/backup_rules"\n',
+    'android:fullBackupContent="@xml/backup_rules"\n        android:dataExtractionRules="@xml/data_extraction_rules"\n',
+  )
+}
+
 if (!manifest.includes('android:windowSoftInputMode=')) {
   manifest = manifest.replace(
     /(<activity\b[^>]*android:name="\.MainActivity")/,
@@ -134,6 +148,40 @@ copyFileSync(
   resolve(import.meta.dirname, 'android/AiDownloads.kt'),
   activityPath.replace('MainActivity.kt', 'AiDownloads.kt'),
 )
+copyFileSync(
+  resolve(import.meta.dirname, 'android/WebDavVault.kt'),
+  activityPath.replace('MainActivity.kt', 'WebDavVault.kt'),
+)
+const resXmlDir = resolve(androidRoot, 'app/src/main/res/xml')
+const backupRulesPath = resolve(resXmlDir, 'backup_rules.xml')
+if (!existsSync(backupRulesPath)) {
+  writeFileSync(
+    backupRulesPath,
+    `<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Android Keystore keys are device-bound and never transfer across backups. -->
+    <exclude domain="sharedpref" path="rayload-webdav-vault.xml" />
+</full-backup-content>
+`,
+  )
+}
+const dataExtractionRulesPath = resolve(resXmlDir, 'data_extraction_rules.xml')
+if (!existsSync(dataExtractionRulesPath)) {
+  writeFileSync(
+    dataExtractionRulesPath,
+    `<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Android Keystore keys are device-bound and never transfer across cloud or device backups. -->
+    <cloud-backup>
+        <exclude domain="sharedpref" path="rayload-webdav-vault.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="rayload-webdav-vault.xml" />
+    </device-transfer>
+</data-extraction-rules>
+`,
+  )
+}
 if (!existsSync(activityPath)) {
   copyFileSync(resolve(import.meta.dirname, 'android/MainActivity.kt'), activityPath)
 }

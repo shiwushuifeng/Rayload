@@ -64,3 +64,33 @@ CREATE TABLE IF NOT EXISTS file_hash_cache (
   computed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (path, size, mtime_secs, algorithm)
 );
+
+-- WebDAV remote targets (secrets are never stored in SQLite; they live in the OS vault).
+CREATE TABLE IF NOT EXISTS webdav_targets (
+  id          TEXT    PRIMARY KEY,
+  name        TEXT    NOT NULL,
+  base_url    TEXT    NOT NULL,
+  remote_dir  TEXT    NOT NULL DEFAULT '/',
+  username    TEXT    NOT NULL DEFAULT '',
+  verify_tls  INTEGER NOT NULL DEFAULT 1 CHECK(verify_tls IN (0, 1)),
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Persistent WebDAV upload bindings for tasks downloaded to local staging.
+CREATE TABLE IF NOT EXISTS task_webdav_uploads (
+  gid              TEXT    PRIMARY KEY,
+  target_id        TEXT    NOT NULL,
+  target_name      TEXT    NOT NULL,
+  remote_dir       TEXT    NOT NULL,
+  remote_filename  TEXT,
+  staging_path     TEXT    NOT NULL,
+  local_size       INTEGER NOT NULL DEFAULT 0,
+  uploaded_bytes   INTEGER NOT NULL DEFAULT 0,
+  state            TEXT    NOT NULL,
+  error_code       TEXT,
+  error_message    TEXT,
+  updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_webdav_state ON task_webdav_uploads(state);

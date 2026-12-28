@@ -13,6 +13,7 @@ import { usePlatform } from '@/composables/usePlatform'
 import { canOpenTaskContent, dragTaskContent } from '@/composables/useTaskContentOpen'
 import { useTaskFileMissing } from '@/composables/useTaskFileMissing'
 import TaskItemActions from './TaskItemActions.vue'
+import WebDavStatusBadge from './WebDavStatusBadge.vue'
 import TaskTextTransition from './TaskTextTransition.vue'
 import type { Component } from 'vue'
 import type { Aria2Task } from '@shared/types'
@@ -159,6 +160,7 @@ const compactStatusColor = computed(() => {
         <template v-else>—</template>
       </span>
       <span class="compact-status-text">{{ compactStatus?.label ?? t('task.status-active') }}</span>
+      <WebDavStatusBadge :gid="task.gid" compact />
       <TaskItemActions
         :task="task"
         :file-missing="fileMissing"

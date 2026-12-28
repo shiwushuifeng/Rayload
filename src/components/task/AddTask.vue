@@ -14,6 +14,7 @@ import { useTaskStore } from '@/stores/task'
 import { usePreferenceStore } from '@/stores/preference'
 import { useBuildInfoStore } from '@/stores/build'
 import { useLanStore, type LanDevice } from '@/stores/lan'
+import { useWebDavStore, validateWebDavUriInput } from '@/stores/webdav'
 import { usePreferenceNumericValidation } from '@/composables/usePreferenceNumericValidation'
 import { useHttpAuthStore } from '@/stores/httpAuth'
 import { useFilenamePreview } from '@/composables/useFilenamePreview'
@@ -59,6 +60,7 @@ import { resolveUserVisibleDownloadDir } from '@shared/utils/userVisibleDirector
 import { findMatchingUserAgentRule, resolveUserAgent } from '@shared/utils/userAgentPolicy'
 import { parseChecksum } from '@shared/utils/checksum'
 import { findDuplicateTasks, type DuplicateTask } from '@/api/aria2'
+import { useMirrorStore } from '@/stores/mirror'
 
 import {
   isRemoteTorrentSource,
@@ -128,7 +130,68 @@ const rememberedDirectory = computed(() =>
 const activeTab = ref<BatchItemKind>(ADD_TASK_TYPE.URI)
 const buildInfo = useBuildInfoStore()
 const lan = useLanStore()
+const webdavStore = useWebDavStore()
+const mirrorStore = useMirrorStore()
+const mirrorMatchCount = ref(0)
+const probingMirror = ref(false)
 const targetDevice = ref('local')
+const selectedWebDavTargetId = ref('')
+const isWebDavTargetSelected = computed(() => Boolean(selectedWebDavTargetId.value && targetDevice.value === 'local'))
+const webdavTargetOptions = computed(() => [
+  { label: t('webdav.destination-local'), value: '' },
+  ...webdavStore.targets.map((target) => ({
+    label: `${target.name} (${target.remoteDir})`,
+    value: target.id,
+  })),
+])
+async function switchUriToFastestMirror(): Promise<void> {
+  const lines = normalizeUriLines(form.value.uris)
+  if (lines.length !== 1 || probingMirror.value) return
+  probingMirror.value = true
+  try {
+    const best = await mirrorStore.probeAndPickBest(lines[0])
+    if (!best) {
+      message.warning(t('mirror.probe-none-healthy'))
+      return
+    }
+    form.value.uris = best.candidateUrl
+    mirrorMatchCount.value = 0
+    message.success(t('mirror.switched-toast', { name: best.mirrorName, ms: best.latencyMs }))
+  } catch (err) {
+    message.error(getErrorMessage(err))
+  } finally {
+    probingMirror.value = false
+  }
+}
+
+watch(
+  () => form.value.uris,
+  async (raw) => {
+    const lines = normalizeUriLines(raw)
+    if (lines.length !== 1 || !/^https?:\/\//i.test(lines[0])) {
+      mirrorMatchCount.value = 0
+      return
+    }
+    try {
+      const matches = await mirrorStore.matchUrl(lines[0])
+      mirrorMatchCount.value = matches.length
+    } catch {
+      mirrorMatchCount.value = 0
+    }
+  },
+)
+
+const webdavGuardError = computed(() => {
+  if (!selectedWebDavTargetId.value || targetDevice.value !== 'local') return ''
+  if (activeTab.value === ADD_TASK_TYPE.TORRENT || hasBatch.value) {
+    return t('webdav.single-file-only-warning')
+  }
+  const check = validateWebDavUriInput(form.value.uris)
+  if (!check.valid && check.reason !== 'empty') {
+    return t('webdav.single-file-only-warning')
+  }
+  return ''
+})
 const deviceOptions = computed(() => [
   { label: t('task.handoff-local'), value: 'local' },
   ...lan.devices.map((device) => ({
@@ -421,7 +484,7 @@ const uriOptionsValid = computed(
     !form.value.uris.trim() ||
     (areConfigFieldsValid({ streamMaxConnections: form.value.streamMaxConnections }) && checksumValid.value),
 )
-const canSubmit = computed(() => uriOptionsValid.value && torrentItemsReady.value)
+const canSubmit = computed(() => uriOptionsValid.value && torrentItemsReady.value && !webdavGuardError.value)
 
 // Sync download settings with the latest preference every time the dialog
 // opens. AddTask is kept mounted (`:show` not `v-if`), so form values would
@@ -632,7 +695,22 @@ function withdrawRequest(id: string) {
 let unlistenWithdrawn: UnlistenFn | null = null
 onBeforeUnmount(() => unlistenWithdrawn?.())
 
+async function syncWebDavTargets(resetToDefault: boolean): Promise<void> {
+  try {
+    const targets = await webdavStore.loadTargets()
+    const def = preferenceStore.config.defaultWebDavTargetId || ''
+    if (resetToDefault) {
+      selectedWebDavTargetId.value = def && targets.some((item) => item.id === def) ? def : ''
+    } else if (selectedWebDavTargetId.value && !targets.some((item) => item.id === selectedWebDavTargetId.value)) {
+      selectedWebDavTargetId.value = ''
+    }
+  } catch {
+    // Non-fatal: keep local folder destination available if WebDAV target list cannot be loaded.
+  }
+}
+
 onMounted(async () => {
+  void syncWebDavTargets(true)
   void buildInfo.load()
   void lan.refreshDevices()
   unlistenWithdrawn = await listen<{ id: string }>('downloads:handoff-expired', ({ payload }) =>
@@ -688,6 +766,7 @@ async function prepare(visible: boolean, onCleanup: (cleanup: () => void) => voi
     return
   }
   selectedBatchIndex.value = 0
+  void syncWebDavTargets(true)
 
   if (hasBatch.value) {
     rememberRequests(batch.value)
@@ -885,6 +964,8 @@ function reset() {
     checksum: '',
   })
   targetDevice.value = 'local'
+  const defWebDav = preferenceStore.config.defaultWebDavTargetId || ''
+  selectedWebDavTargetId.value = defWebDav && webdavStore.targets.some((item) => item.id === defWebDav) ? defWebDav : ''
   syncDefaultTaskProxy()
   userAgentManuallyEdited.value = false
   submitting.value = false
@@ -1061,11 +1142,27 @@ async function handleSubmit() {
     }
     let manualResult: ManualUriSubmitResult = { submittedTaskNames: [], magnetGids: [], magnetFailures: [] }
 
-    if (hasBatch.value) {
-      await submitBatchItems(batch.value, options, taskStore, fileCategory)
-    }
-    if (form.value.uris.trim()) {
-      manualResult = await submitManualUris(effectiveForm, taskStore, fileCategory, skipped)
+    if (isWebDavTargetSelected.value) {
+      const check = validateWebDavUriInput(form.value.uris)
+      if (!check.valid || !check.uri) {
+        message.error(t('webdav.single-file-only-warning'), { closable: true })
+        submitting.value = false
+        return
+      }
+      const handoffRequestId = form.value.uriRequestContexts?.[check.uri]?.requestId
+      await webdavStore.addUriToTarget([check.uri], options, selectedWebDavTargetId.value, handoffRequestId)
+      if (handoffRequestId) {
+        draftRequestIds.delete(handoffRequestId)
+      }
+      const displayName = outputName().trim() || extractDecodedFilename(check.uri) || check.uri
+      manualResult.submittedTaskNames.push(displayName)
+    } else {
+      if (hasBatch.value) {
+        await submitBatchItems(batch.value, options, taskStore, fileCategory)
+      }
+      if (form.value.uris.trim()) {
+        manualResult = await submitManualUris(effectiveForm, taskStore, fileCategory, skipped)
+      }
     }
 
     const failedCount = batch.value.filter((i) => i.status === 'failed').length + manualResult.magnetFailures.length
@@ -1118,7 +1215,7 @@ async function handleSubmit() {
         })
       }
       const effectiveDir = effectiveForm.dir.trim()
-      if (dirUserModified.value && preferenceStore.config.rememberSaveLocation) {
+      if (!isWebDavTargetSelected.value && dirUserModified.value && preferenceStore.config.rememberSaveLocation) {
         preferenceStore.updatePreference({ lastSaveLocation: effectiveDir })
         await preferenceStore.savePreference()
       }
@@ -1126,7 +1223,7 @@ async function handleSubmit() {
 
       // Recent directories follow successful submissions.
 
-      if (effectiveDir) {
+      if (!isWebDavTargetSelected.value && effectiveDir) {
         preferenceStore.recordHistoryDirectory(effectiveDir)
       }
 
@@ -1204,7 +1301,6 @@ defineExpose({ dismiss: () => handleClose(), reset, prepared: () => opening })
             <div class="tab-pane-content">
               <AiSearch
                 v-if="
-                  isAndroid &&
                   props.show &&
                   preferenceStore.config.aiDownloadEnabled &&
                   targetDevice === 'local' &&
@@ -1237,6 +1333,17 @@ defineExpose({ dismiss: () => handleClose(), reset, prepared: () => opening })
                       </template>
                       {{ t('task.clear') }}
                     </NButton>
+                    <NButton
+                      v-if="mirrorMatchCount > 0"
+                      size="small"
+                      secondary
+                      type="info"
+                      :loading="probingMirror"
+                      :disabled="submitting"
+                      @click="switchUriToFastestMirror"
+                    >
+                      {{ t('mirror.switch-in-add-task') }}
+                    </NButton>
                     <span v-if="uriTaskCount" class="uri-task-count">
                       {{ t('task.uri-task-count', { count: uriTaskCount }) }}
                     </span>
@@ -1267,7 +1374,7 @@ defineExpose({ dismiss: () => handleClose(), reset, prepared: () => opening })
                     @click="selectedBatchIndex = idx"
                   >
                     <div class="batch-item-main">
-                      <NEllipsis :style="{ maxWidth: '400px', flex: 1 }">{{ item.displayName }}</NEllipsis>
+                      <NEllipsis :style="{ maxWidth: '100%', minWidth: 0, flex: 1 }">{{ item.displayName }}</NEllipsis>
                       <NSpace :size="4" align="center" :wrap="false">
                         <NTag type="info" size="small" :bordered="false">
                           {{ t('task.torrent-task') }}
@@ -1365,7 +1472,15 @@ defineExpose({ dismiss: () => handleClose(), reset, prepared: () => opening })
               }}</NButton>
             </NInputGroup>
           </NFormItem>
-          <NFormItem v-if="!remoteTarget" :label="dirLabel + ':'">
+          <NFormItem v-if="!remoteTarget && webdavStore.hasTargets" :label="t('webdav.destination-label') + ':'">
+            <div style="width: 100%">
+              <NSelect v-model:value="selectedWebDavTargetId" :options="webdavTargetOptions" :disabled="submitting" />
+              <NAlert v-if="webdavGuardError" type="warning" class="space-alert" :show-icon="true">
+                {{ webdavGuardError }}
+              </NAlert>
+            </div>
+          </NFormItem>
+          <NFormItem v-if="!remoteTarget && !isWebDavTargetSelected" :label="dirLabel + ':'">
             <div style="width: 100%">
               <NInputGroup>
                 <NInput

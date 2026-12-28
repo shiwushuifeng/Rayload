@@ -480,9 +480,27 @@ pub async fn process_lifecycle_task(
         );
     }
 
+    if event_name == events::TASK_COMPLETE
+        && super::webdav::on_aria2_complete(app, task, notify).await
+    {
+        // Defer completion notification, auto-shutdown, and record cleanup until
+        // the WebDAV upload finishes and passes remote size verification.
+        return Ok(());
+    }
+
+    finalize_lifecycle_notification(app, event_name, &payload, notify).await;
+    Ok(())
+}
+
+async fn finalize_lifecycle_notification(
+    app: &tauri::AppHandle,
+    event_name: &str,
+    payload: &TaskEvent,
+    notify: bool,
+) {
     if !notify {
         forget_if_unkept(app, event_name, &payload.gid).await;
-        return Ok(());
+        return;
     }
 
     if matches!(
@@ -508,12 +526,45 @@ pub async fn process_lifecycle_task(
         webview_alive;
         "task_lifecycle_event"
     );
-    if let Err(error) = app.emit(event_name, &payload) {
+    if let Err(error) = app.emit(event_name, payload) {
         log::warn!("task_lifecycle: failed to emit {event_name}: {error}");
     }
-    send_task_notification(app, event_name, &payload, &runtime_config).await;
+    send_task_notification(app, event_name, payload, &runtime_config).await;
     forget_if_unkept(app, event_name, &payload.gid).await;
-    Ok(())
+}
+
+/// Announces completion for a task whose notification was deferred while
+/// a post-download step (such as WebDAV upload + verification) ran.
+pub async fn finalize_deferred_completion(
+    app: &tauri::AppHandle,
+    task: &Aria2Task,
+    notify: bool,
+) {
+    let payload = TaskEvent::from_aria2(task);
+    finalize_lifecycle_notification(app, events::TASK_COMPLETE, &payload, notify).await;
+}
+
+/// Resolves a task by GID from the engine or history database and finalizes
+/// its deferred completion announcement (used after a manual WebDAV retry).
+pub async fn finalize_deferred_completion_by_gid(app: &tauri::AppHandle, gid: &str) {
+    let mut resolved = if let Some(engine) = app.try_state::<super::tasks::TaskServiceState>() {
+        engine.0.tell_status(gid).await.ok()
+    } else {
+        None
+    };
+    if resolved.is_none() {
+        if let Some(db) = app.try_state::<DatabaseState>() {
+            if let Ok(records) = db.0.get_records(None).await {
+                resolved = records
+                    .into_iter()
+                    .find(|r| r.gid == gid)
+                    .map(|r| crate::services::tasks::files::history_task(&r));
+            }
+        }
+    }
+    if let Some(task) = resolved {
+        finalize_deferred_completion(app, &task, true).await;
+    }
 }
 
 /// With "keep completed records" off, a finished download leaves the list

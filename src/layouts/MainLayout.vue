@@ -71,6 +71,7 @@ const WhatsNewDialog = defineAsyncComponent(() => import('@/components/whatsNew/
 import { getVersion } from '@tauri-apps/api/app'
 import { markWhatsNewSeen, readWhatsNewSeen } from '@shared/whatsNew'
 import { useTaskStore } from '@/stores/task'
+import { useWebDavStore, type TaskWebDavUpload } from '@/stores/webdav'
 import { usePreferenceStore } from '@/stores/preference'
 import { useAppMessage } from '@/composables/useAppMessage'
 import { NModal, NButton, NCheckbox, NProgress, useDialog, useDialogReactiveList } from 'naive-ui'
@@ -85,6 +86,7 @@ const router = useRouter()
 const appStore = useAppStore()
 const engineStore = useEngineStore()
 const taskStore = useTaskStore()
+const webdavStore = useWebDavStore()
 const preferenceStore = usePreferenceStore()
 
 watch(
@@ -218,6 +220,7 @@ const isTaskPage = computed(() => route.path.startsWith('/task'))
 const isPreferencePage = computed(() => route.matched.some((record) => record.name === 'preference'))
 const isStatisticsPage = computed(() => route.name === 'statistics')
 const isWebTransferPage = computed(() => route.name === 'web-transfer')
+const isAiDownloadPage = computed(() => route.name === 'ai-download')
 const isPluginsPage = computed(() => route.name === 'plugins')
 providePreferenceActions()
 const taskScope = computed(() => {
@@ -251,6 +254,7 @@ const pageTitle = computed(() => {
     )
   if (isStatisticsPage.value) return t('navigation.statistics')
   if (isWebTransferPage.value) return t('navigation.web-transfer')
+  if (isAiDownloadPage.value) return t('navigation.ai-download')
   if (isPluginsPage.value) return t('navigation.plugins')
   return t('navigation.settings')
 })
@@ -470,13 +474,19 @@ const { setupListeners } = useAppEvents({
 
 async function startSnapshotListener() {
   stopSnapshotListener()
+  void webdavStore.loadTargets().catch(() => {})
+  void webdavStore.loadUploads().catch(() => {})
   const offDelta = await listen<TaskDelta>('tasks:delta', ({ payload }) => taskStore.applyDelta(payload))
   const offDetail = await listen<TaskDetail>('task:detail', ({ payload }) => taskStore.applyDetail(payload))
   const offFull = await listen<TaskListSnapshot>('tasks:snapshot', ({ payload }) => taskStore.applyFull(payload, true))
+  const offWebDav = await listen<TaskWebDavUpload>('webdav:upload-updated', ({ payload }) =>
+    webdavStore.applyUploadUpdate(payload),
+  )
   unlistenSnapshot = () => {
     offDelta()
     offDetail()
     offFull()
+    offWebDav()
   }
 }
 
@@ -678,6 +688,11 @@ async function checkShutdownCondition() {
   if (showShutdownCountdown.value) return
 
   try {
+    const activeWebDavUploads = Object.values(webdavStore.uploadsByGid).some(
+      (u) => u.state === 'downloading' || u.state === 'staged' || u.state === 'uploading' || u.state === 'verifying',
+    )
+    if (activeWebDavUploads) return
+
     const activeTasks = await aria2Api.fetchTaskList({ type: 'active' })
     const activeDownloads = activeTasks.filter((t) => !checkTaskIsSharing(t))
     if (activeDownloads.length > 0) return
@@ -850,12 +865,14 @@ onMounted(async () => {
     checkShutdownCondition()
 
     // ── Optional checksum verification of published digests ──
-    void verifyCompletedDownload(task, {
-      config: () => preferenceStore.config,
-      t,
-      messageSuccess: (content) => message.success(content),
-      messageWarning: (content) => message.warning(content),
-    }).catch((error: unknown) => logger.debug('Lifecycle.checksumVerify', error))
+    if (!webdavStore.getUpload(task.gid)) {
+      void verifyCompletedDownload(task, {
+        config: () => preferenceStore.config,
+        t,
+        messageSuccess: (content) => message.success(content),
+        messageWarning: (content) => message.warning(content),
+      }).catch((error: unknown) => logger.debug('Lifecycle.checksumVerify', error))
+    }
   }
 
   async function onP2pDownloadComplete(task: Aria2Task, kind: TaskSharingKind): Promise<void> {
@@ -1234,7 +1251,7 @@ watch(
       :title="t('app.close-action-title')"
       :closable="true"
       :mask-closable="true"
-      style="width: 480px"
+      style="width: min(480px, calc(100vw - 24px))"
       transform-origin="center"
       @after-leave="onExitDialogAfterLeave"
       @update:show="
@@ -1269,7 +1286,7 @@ watch(
       :title="t('app.shutdown-countdown-title')"
       :closable="false"
       :mask-closable="false"
-      style="width: 480px"
+      style="width: min(480px, calc(100vw - 24px))"
       transform-origin="center"
       :positive-text="t('app.shutdown-skip-once')"
       :negative-text="t('app.shutdown-disable')"
