@@ -29,6 +29,7 @@ pub mod http_api;
 #[cfg_attr(not(feature = "plugin_engine"), allow(dead_code))]
 pub mod lan_api;
 pub mod media;
+pub mod mirror;
 pub mod monitor;
 pub mod notification;
 pub mod power;
@@ -36,6 +37,7 @@ pub mod pump;
 pub mod speed;
 pub mod stat;
 pub mod web_transfer;
+pub mod webdav;
 
 use crate::engine::{non_hot_reloadable_keys, supported_engine_keys};
 use crate::error::AppError;
@@ -180,6 +182,7 @@ pub async fn on_engine_ready(app: &tauri::AppHandle) -> Result<(), AppError> {
     spawn_background_services(app).await;
     // Fetches an earlier run left behind; running ones are kept.
     engine_fetch::purge_stale(app).await;
+    webdav::recover_on_startup(app).await;
 
     Ok(())
 }

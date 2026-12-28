@@ -1,3 +1,4 @@
+pub mod ai_download;
 pub mod android_share;
 pub mod aria2;
 pub mod autostart;
@@ -15,6 +16,7 @@ pub mod http_api;
 pub mod http_auth;
 pub mod lan;
 pub mod logging;
+pub mod mirror;
 pub mod notification;
 pub mod plugins;
 pub mod power;
@@ -30,8 +32,10 @@ pub mod updater;
 #[cfg(not(feature = "fdroid"))]
 pub mod updater;
 pub mod web_transfer;
+pub mod webdav;
 pub mod webview;
 
+pub use ai_download::*;
 pub use android_share::*;
 pub use aria2::*;
 pub use autostart::*;
@@ -49,6 +53,7 @@ pub use http_api::*;
 pub use http_auth::*;
 pub use lan::*;
 pub use logging::*;
+pub use mirror::*;
 pub use notification::*;
 pub use plugins::*;
 pub use power::*;
@@ -60,4 +65,5 @@ pub use tracker::*;
 pub use ui::*;
 pub use updater::*;
 pub use web_transfer::*;
+pub use webdav::*;
 pub use webview::*;

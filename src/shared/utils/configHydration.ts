@@ -17,6 +17,12 @@ import {
   isNumericValueValid,
 } from '@shared/configConstraints'
 import { getAllowedColorSchemeIds, normalizeCustomColorScheme } from '@shared/utils/colorSchemeConfig'
+import {
+  THEME_PALETTE_VARIANTS,
+  THEME_RADIUS_SCALES,
+  THEME_SURFACE_STYLES,
+  sanitizeSavedCustomThemes,
+} from '@shared/utils/themePack'
 import { normalizeProxyMode } from '@shared/utils/proxy'
 import type { AppConfig, ChecksumAlgorithm, ChecksumRule, ClipboardConfig, ProxyConfig } from '@shared/types'
 import { CHECKSUM_ALGORITHMS } from '@shared/types'
@@ -213,10 +219,33 @@ function normalizeScalarValues(config: Record<string, unknown>, repairs: string[
     repairs,
   )
   repairEnum(config, 'taskCardMode', ['full', 'compact'] as const, DEFAULT_APP_CONFIG.taskCardMode, repairs)
+  repairEnum(
+    config,
+    'taskActionBarMode',
+    ['fit', 'compact', 'scroll'] as const,
+    DEFAULT_APP_CONFIG.taskActionBarMode,
+    repairs,
+  )
   repairEnum(config, 'colorScheme', getAllowedColorSchemeIds(), DEFAULT_APP_CONFIG.colorScheme, repairs)
   const customColorScheme = normalizeCustomColorScheme(config.customColorScheme)
   if (config.customColorScheme !== customColorScheme) repairs.push('customColorScheme')
   config.customColorScheme = customColorScheme
+  repairEnum(config, 'themeVariant', [...THEME_PALETTE_VARIANTS], DEFAULT_APP_CONFIG.themeVariant ?? 'tonal', repairs)
+  repairEnum(
+    config,
+    'themeSurfaceStyle',
+    [...THEME_SURFACE_STYLES],
+    DEFAULT_APP_CONFIG.themeSurfaceStyle ?? 'standard',
+    repairs,
+  )
+  repairEnum(
+    config,
+    'themeRadiusScale',
+    [...THEME_RADIUS_SCALES],
+    DEFAULT_APP_CONFIG.themeRadiusScale ?? 'default',
+    repairs,
+  )
+  config.savedCustomThemes = sanitizeSavedCustomThemes(config.savedCustomThemes)
   repairEnum(config, 'updateChannel', UPDATE_CHANNELS, DEFAULT_APP_CONFIG.updateChannel, repairs)
   repairEnum(
     config,

@@ -2,6 +2,7 @@
 import { version as appVersion } from '../../package.json'
 import { DEFAULT_TASK_MANUAL_ORDER, DEFAULT_TASK_SORT } from '@/composables/useTaskSort'
 import type { AppLogLevel, Aria2LogLevel, ChecksumAlgorithm, ChecksumRule, FloatWindowMode } from '@shared/types'
+import type { SavedCustomTheme } from '@shared/utils/themePack'
 import type { I18nKey } from '@shared/i18nTypes'
 export const EMPTY_STRING = ''
 
@@ -214,9 +215,14 @@ export const DEFAULT_APP_CONFIG = {
   theme: 'auto' as const,
   colorScheme: DEFAULT_COLOR_SCHEME_ID,
   customColorScheme: DEFAULT_CUSTOM_COLOR_SCHEME,
+  themeVariant: 'tonal' as const,
+  themeSurfaceStyle: 'standard' as const,
+  themeRadiusScale: 'default' as const,
+  savedCustomThemes: [] as SavedCustomTheme[],
   brandLogoStyle: 'auto' as const,
   androidAppIcon: 'gold' as const,
   taskCardMode: 'full' as const,
+  taskActionBarMode: 'fit' as const,
   showLogoWhenEmpty: true,
   reduceMotion: false,
   sidebarTaskCounts: true,
@@ -229,6 +235,7 @@ export const DEFAULT_APP_CONFIG = {
   // ── Download Core ─────────────────────────────────────────────────
   dir: '',
   rememberSaveLocation: false,
+  defaultWebDavTargetId: '',
   lastSaveLocation: '',
   streamMaxConnections: ENGINE_DEFAULT_STREAM_CONNECTIONS,
   maxConcurrentDownloads: 6,
@@ -317,6 +324,7 @@ export const DEFAULT_APP_CONFIG = {
   rpcListenPort: ENGINE_RPC_PORT,
   extensionApiPort: EXTENSION_API_PORT,
   allowRemoteAccess: false,
+  shellPluginsEnabled: false,
   // extensionApiSecret is intentionally ABSENT from defaults.
   // rpcSecret is intentionally ABSENT from defaults.
   // For both secrets:

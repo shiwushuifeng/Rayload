@@ -25,6 +25,49 @@ const GB = 1024 ** 3
 const DOWNLOAD_DIR = '/storage/emulated/0/Download/Rayload'
 const APP_DATA_DIR = '/storage/emulated/0/Android/data/com.shiwushuifeng.rayload/files'
 
+interface DemoWebDavTarget {
+  id: string
+  name: string
+  baseUrl: string
+  remoteDir: string
+  username: string
+  hasPassword: boolean
+  verifyTls: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+interface DemoWebDavUpload {
+  gid: string
+  targetId: string
+  targetName: string
+  remoteDir: string
+  remoteFilename: string | null
+  stagingPath: string
+  localSize: number
+  uploadedBytes: number
+  state: 'staged' | 'downloading' | 'uploading' | 'verifying' | 'completed' | 'failed' | 'cancelled'
+  errorCode: string | null
+  errorMessage: string | null
+  updatedAt: string
+}
+
+let demoWebDavSeq = 1
+const demoWebDavTargets: DemoWebDavTarget[] = [
+  {
+    id: 'demo-dav-1',
+    name: 'Home NAS',
+    baseUrl: 'https://nas.local:5006/dav',
+    remoteDir: '/Rayload',
+    username: 'rayload',
+    hasPassword: true,
+    verifyTls: true,
+    createdAt: isoAgo(5),
+    updatedAt: isoAgo(1),
+  },
+]
+const demoWebDavUploads = new Map<string, DemoWebDavUpload>()
+
 /** Tauri IPC payloads are plain JSON objects; narrow once for field reads. */
 function field<T>(payload: unknown, key: string): T | undefined {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined
@@ -544,6 +587,25 @@ function addLocal(name: string, total: number, speed: number): string {
 }
 
 function tick(): void {
+  for (const upload of demoWebDavUploads.values()) {
+    const task = findLocal(upload.gid)
+    if (upload.state === 'downloading' && task?.task.status === 'complete') {
+      upload.state = 'uploading'
+      upload.uploadedBytes = 0
+      upload.updatedAt = new Date().toISOString()
+      void emit('webdav:upload-updated', { ...upload })
+    } else if (upload.state === 'uploading') {
+      upload.uploadedBytes = Math.min(upload.localSize, upload.uploadedBytes + Math.max(24 * MB, upload.localSize / 4))
+      upload.state = upload.uploadedBytes >= upload.localSize ? 'verifying' : 'uploading'
+      upload.updatedAt = new Date().toISOString()
+      void emit('webdav:upload-updated', { ...upload })
+    } else if (upload.state === 'verifying') {
+      upload.state = 'completed'
+      upload.remoteFilename = baseName(upload.stagingPath)
+      upload.updatedAt = new Date().toISOString()
+      void emit('webdav:upload-updated', { ...upload })
+    }
+  }
   for (const item of localTasks) {
     if (item.task.status !== 'active') continue
     if (item.task.seeder === 'true') {
@@ -740,11 +802,15 @@ export function handleDemoCommand(cmd: string, payload?: unknown): unknown {
     case 'aria2_remove_download_result': {
       const gid = field<string>(payload, 'gid') ?? ''
       removeLocal(gid)
+      demoWebDavUploads.delete(gid)
       return gid
     }
     case 'aria2_batch_delete_tasks': {
       const tasks = field<Array<{ gid: string }>>(payload, 'tasks') ?? []
-      for (const task of tasks) removeLocal(task.gid)
+      for (const task of tasks) {
+        removeLocal(task.gid)
+        demoWebDavUploads.delete(task.gid)
+      }
       return { succeeded: tasks.map((task) => task.gid), failed: [] }
     }
     case 'aria2_batch_finish_sharing': {
@@ -950,6 +1016,211 @@ export function handleDemoCommand(cmd: string, payload?: unknown): unknown {
       return { server: '', bypass: '', unsupportedBypass: [], isSocks: false }
     case 'disk_free_space':
       return 128 * GB
+    case 'export_theme_pack':
+      return field<string>(payload, 'savePath') ?? 'rayload-theme.json'
+    case 'mirror_get_config':
+    case 'mirror_save_config':
+    case 'mirror_install_official_patch':
+      return {
+        config: { enabled: true, autoFallbackOnError: false, userRules: [] },
+        pluginRules: [
+          {
+            id: 'official-github-release',
+            name: 'GitHub Releases & Raw',
+            category: 'github',
+            matchPattern: '^https://github\\.com/',
+            enabled: true,
+            mirrors: [
+              {
+                id: 'ghfast',
+                name: 'ghfast.top',
+                mode: 'prefix',
+                template: 'https://ghfast.top/{url}',
+                host: '',
+                enabled: true,
+              },
+            ],
+          },
+        ],
+        officialPatchInstalled: true,
+        officialPatchVersion: '1.0.0',
+      }
+    case 'mirror_match_url': {
+      const url = field<string>(payload, 'url') ?? ''
+      if (/^https:\/\/github\.com\//.test(url)) {
+        return [
+          {
+            ruleId: 'official-github-release',
+            ruleName: 'GitHub Releases & Raw',
+            category: 'github',
+            mirrorId: 'ghfast',
+            mirrorName: 'ghfast.top',
+            source: 'plugin',
+            rewrittenUrl: `https://ghfast.top/${url}`,
+          },
+        ]
+      }
+      return []
+    }
+    case 'mirror_probe_url': {
+      const url = field<string>(payload, 'url') ?? ''
+      return [
+        {
+          ruleId: 'official-github-release',
+          mirrorId: 'ghfast',
+          mirrorName: 'ghfast.top',
+          source: 'plugin',
+          candidateUrl: `https://ghfast.top/${url}`,
+          ok: true,
+          statusCode: 200,
+          latencyMs: 68,
+          error: null,
+        },
+      ]
+    }
+    case 'mirror_is_enabled':
+      return true
+    case 'ai_download_request': {
+      const req = field<{ op?: string; text?: string }>(payload, 'request') ?? {}
+      if (req.op === 'load') {
+        return JSON.stringify({
+          provider: 'openai',
+          url: 'https://api.openai.com/v1',
+          model: 'gpt-4o-mini',
+          saved: true,
+          sources: [
+            {
+              id: 'demo-src-1',
+              name: 'Rayload · GitHub',
+              protocol: 'json',
+              enabled: true,
+              url: 'https://api.github.com/repos/shiwushuifeng/Rayload/releases/latest',
+              saved: false,
+            },
+          ],
+        })
+      }
+      if (req.op === 'save') return 'ok'
+      if (req.op === 'model') {
+        return JSON.stringify({ mode: 'exact', terms: [req.text?.trim() || 'rayload'] })
+      }
+      if (req.op === 'source') {
+        return JSON.stringify([
+          {
+            name: 'Rayload Demo APK',
+            type: 'apk',
+            version: '1.0.6',
+            size: 28 * MB,
+            description: 'Demo AI search downloadable package',
+            filename: 'Rayload-1.0.6-full-arm64.apk',
+            url: 'https://example.com/Rayload-1.0.6-full-arm64.apk',
+          },
+        ])
+      }
+      if (req.op === 'local') return JSON.stringify({ apps: [], files: [] })
+      return '{}'
+    }
+    case 'webdav_list_targets':
+      return [...demoWebDavTargets]
+    case 'webdav_save_target': {
+      const input = field<{
+        id?: string | null
+        name: string
+        baseUrl: string
+        remoteDir: string
+        username: string
+        password?: string | null
+        verifyTls?: boolean
+      }>(payload, 'input')
+      if (!input || !input.name?.trim() || !input.baseUrl?.trim()) {
+        throw new Error('Target name and server URL are required')
+      }
+      const now = new Date().toISOString()
+      const idx = input.id ? demoWebDavTargets.findIndex((t) => t.id === input.id) : -1
+      const existing = idx >= 0 ? demoWebDavTargets[idx] : undefined
+      const hasPassword = input.password === '' ? false : input.password ? true : (existing?.hasPassword ?? false)
+      const saved: DemoWebDavTarget = {
+        id: existing?.id ?? `demo-dav-${++demoWebDavSeq}`,
+        name: input.name.trim(),
+        baseUrl: input.baseUrl.trim().replace(/\/+$/, ''),
+        remoteDir: input.remoteDir?.trim() || '/',
+        username: input.username?.trim() ?? '',
+        hasPassword,
+        verifyTls: input.verifyTls !== false,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      }
+      if (idx >= 0) demoWebDavTargets.splice(idx, 1, saved)
+      else demoWebDavTargets.push(saved)
+      return saved
+    }
+    case 'webdav_delete_target': {
+      const id = field<string>(payload, 'id') ?? ''
+      const idx = demoWebDavTargets.findIndex((t) => t.id === id)
+      if (idx >= 0) {
+        demoWebDavTargets.splice(idx, 1)
+        return true
+      }
+      return false
+    }
+    case 'webdav_test_target': {
+      const input = field<{ baseUrl?: string; remoteDir?: string }>(payload, 'input')
+      const baseUrl = input?.baseUrl?.trim() ?? ''
+      return {
+        ok: true,
+        statusCode: 207,
+        remoteDirExists: true,
+        plainHttpWarning: baseUrl.startsWith('http://'),
+        message: 'Connected to WebDAV server',
+      }
+    }
+    case 'webdav_list_uploads':
+      return [...demoWebDavUploads.values()]
+    case 'webdav_add_uri': {
+      const uris = field<string[]>(payload, 'uris') ?? []
+      const options = field<Record<string, string>>(payload, 'options') ?? {}
+      const targetId = field<string>(payload, 'targetId') ?? ''
+      const target = demoWebDavTargets.find((t) => t.id === targetId)
+      if (!target) throw new Error('WebDAV target not found')
+      const uri = uris[0] ?? ''
+      const filename = options.out || baseName(uri)
+      const gid = addLocal(filename, 240 * MB, 28 * MB)
+      const upload: DemoWebDavUpload = {
+        gid,
+        targetId: target.id,
+        targetName: target.name,
+        remoteDir: target.remoteDir,
+        remoteFilename: null,
+        stagingPath: `/storage/emulated/0/Download/Rayload/.rayload-staging/${gid}/${filename}`,
+        localSize: 240 * MB,
+        uploadedBytes: 0,
+        state: 'downloading',
+        errorCode: null,
+        errorMessage: null,
+        updatedAt: new Date().toISOString(),
+      }
+      demoWebDavUploads.set(gid, upload)
+      void emit('webdav:upload-updated', upload)
+      return gid
+    }
+    case 'webdav_retry_upload': {
+      const gid = field<string>(payload, 'gid') ?? ''
+      const upload = demoWebDavUploads.get(gid)
+      if (upload) {
+        upload.state = 'uploading'
+        upload.errorCode = null
+        upload.errorMessage = null
+        upload.updatedAt = new Date().toISOString()
+        void emit('webdav:upload-updated', { ...upload })
+      }
+      return null
+    }
+    case 'webdav_cancel_upload': {
+      const gid = field<string>(payload, 'gid') ?? ''
+      demoWebDavUploads.delete(gid)
+      void emit('webdav:upload-updated', { gid, state: 'cancelled' })
+      return null
+    }
     case 'write_settings_backup_file':
     case 'clear_log_file':
     case 'replace_system_config':

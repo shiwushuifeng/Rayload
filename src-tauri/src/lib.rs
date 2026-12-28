@@ -25,6 +25,8 @@ mod native_messaging;
 mod navigation;
 #[cfg(feature = "plugin_engine")]
 pub mod plugin_host;
+#[cfg(feature = "plugin_engine")]
+pub mod plugin_sandbox;
 pub mod plugin_policy;
 pub mod portable;
 mod proxy_bypass;
@@ -326,6 +328,11 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Database failures must not prevent the window from opening.
     let database = std::sync::Arc::new(database::Database::unavailable());
     app.manage(database::DatabaseState(std::sync::Arc::clone(&database)));
+    let webdav_dir = portable::resolve_app_data_dir(handle)
+        .unwrap_or_else(|_| std::env::temp_dir().join("rayload"));
+    app.manage(services::webdav::WebDavState(std::sync::Arc::new(
+        services::webdav::WebDavManager::new(webdav_dir),
+    )));
     let web_transfer = std::sync::Arc::new(services::web_transfer::WebTransferState::default());
     app.manage(std::sync::Arc::clone(&web_transfer));
     app.manage(commands::RemoteWebClientState::default());
@@ -884,6 +891,22 @@ pub fn run() {
             commands::web_transfer_remote_upload,
             commands::web_transfer_remote_download,
             commands::web_transfer_remote_disconnect,
+            commands::webdav_list_targets,
+            commands::webdav_save_target,
+            commands::webdav_delete_target,
+            commands::webdav_test_target,
+            commands::webdav_list_uploads,
+            commands::webdav_retry_upload,
+            commands::webdav_cancel_upload,
+            commands::webdav_add_uri,
+            commands::export_theme_pack,
+            commands::ai_download_request,
+            commands::mirror_get_config,
+            commands::mirror_save_config,
+            commands::mirror_install_official_patch,
+            commands::mirror_match_url,
+            commands::mirror_probe_url,
+            commands::mirror_is_enabled,
             commands::plugin_list,
             commands::plugin_inspect_import,
             commands::plugin_inspect_import_bytes,

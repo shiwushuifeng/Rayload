@@ -1,4 +1,9 @@
-/** @fileoverview Core type definitions for Aria2 JSON-RPC responses and application configuration. */
+import type {
+  SavedCustomTheme,
+  ThemePaletteVariant,
+  ThemeRadiusScale,
+  ThemeSurfaceStyle,
+} from '@shared/utils/themePack'
 
 /** Task lifecycle status as reported by aria2 RPC. */
 export type TaskStatus = 'active' | 'waiting' | 'paused' | 'error' | 'complete' | 'removed'
@@ -496,9 +501,15 @@ export interface AppConfig {
   theme: 'auto' | 'light' | 'dark'
   colorScheme: string
   customColorScheme: string
+  themeVariant?: ThemePaletteVariant
+  themeSurfaceStyle?: ThemeSurfaceStyle
+  themeRadiusScale?: ThemeRadiusScale
+  savedCustomThemes?: SavedCustomTheme[]
   brandLogoStyle: 'auto' | 'gold' | 'violet' | 'blue' | 'teal'
   androidAppIcon: 'purple' | 'gold' | 'blue' | 'teal'
   taskCardMode: 'full' | 'compact'
+  /** Mobile task card action bar layout: auto-fit single row, streamlined with overflow menu, or fixed-width horizontal scroll. */
+  taskActionBarMode?: 'fit' | 'compact' | 'scroll'
   showLogoWhenEmpty: boolean
   reduceMotion: boolean
   sidebarTaskCounts: boolean
@@ -512,6 +523,8 @@ export interface AppConfig {
   locale: string
   dir: string
   rememberSaveLocation: boolean
+  /** Optional default WebDAV target ID for new single-file HTTP/FTP tasks; empty means local folder. */
+  defaultWebDavTargetId?: string
   lastSaveLocation: string
   streamMaxConnections: number
   maxConcurrentDownloads: number
@@ -659,6 +672,8 @@ export interface AppConfig {
   rpcSecret: string
   /** When true, aria2 RPC and the extension API listen on all network interfaces. */
   allowRemoteAccess: boolean
+  /** Whether high-risk `.sh` shell plugins are allowed to run (requires Must-Read confirmation in Advanced settings). */
+  shellPluginsEnabled?: boolean
   /** Automatically switches locally bound ports when another process or OS reservation blocks them. */
   listenPort: number
   /** LAN host admin account. Written by the Rust LAN service, never edited in the UI. */
