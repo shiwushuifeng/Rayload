@@ -118,7 +118,7 @@ async function requestImport(): Promise<void> {
     const selected = await openDialog({
       title: t('plugins.import'),
       multiple: false,
-      filters: [{ name: 'Plugin', extensions: ['json', 'sh', 'zip'] }],
+      filters: [{ name: 'Plugin', extensions: ['json', 'js', 'wasm', 'sh', 'zip'] }],
     })
     if (typeof selected !== 'string') return
     const inspected = await inspectImport(selected)
@@ -433,10 +433,17 @@ onMounted(load)
 }
 @media (max-width: 560px) {
   .plugin-card :deep(.n-card__content) {
-    grid-template-columns: 40px minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
-  .plugin-card :deep(.n-button) {
-    grid-column: span 1;
+  .plugin-copy {
+    flex: 1 1 calc(100% - 110px);
+    min-width: 0;
+  }
+  .plugin-test-result {
+    flex: 1 1 100%;
   }
 }
 .plugin-test-result {

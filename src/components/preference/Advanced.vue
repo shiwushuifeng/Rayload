@@ -34,6 +34,8 @@ import {
   NText,
   NModal,
   NCard,
+  NAlert,
+  NCheckbox,
   NDataTable,
   NEmpty,
   useDialog,
@@ -58,6 +60,25 @@ import PreferenceActionRegistration from './PreferenceActionRegistration.vue'
 import PreferenceHintLabel from './PreferenceHintLabel.vue'
 
 const props = defineProps<{ variant?: 'engine' | 'maintenance' }>()
+const showShellMustRead = ref(false)
+const shellMustReadAck = ref(false)
+
+function handleShellPluginsToggle(next: boolean): void {
+  if (!next) {
+    void commitInstant({ shellPluginsEnabled: false }, () =>
+      preferenceStore.updateAndSave({ shellPluginsEnabled: false }),
+    )
+    return
+  }
+  shellMustReadAck.value = false
+  showShellMustRead.value = true
+}
+
+async function confirmEnableShellPlugins(): Promise<void> {
+  if (!shellMustReadAck.value) return
+  showShellMustRead.value = false
+  await commitInstant({ shellPluginsEnabled: true }, () => preferenceStore.updateAndSave({ shellPluginsEnabled: true }))
+}
 
 const engineStore = useEngineStore()
 const { restartEngine } = useEngineRestart()
@@ -94,7 +115,7 @@ const engineStatePath = ref('')
 const logPath = ref('')
 const defaultTempPath = ref('')
 
-const { form, isDirty, handleSave, handleReset, resetSnapshot } = usePreferenceForm({
+const { form, isDirty, handleSave, handleReset, resetSnapshot, commitInstant } = usePreferenceForm({
   buildForm,
   buildSystemConfig: buildAdvancedSystemConfig,
   beforeSave: async (f) => {
@@ -718,8 +739,48 @@ onMounted(async () => {
             </div>
           </NFormItem>
         </template>
+        <NDivider title-placement="left">{{ t('preferences.shell-plugins-section') }}</NDivider>
+        <NFormItem>
+          <template #label>
+            <PreferenceHintLabel
+              :label="t('preferences.shell-plugins-label')"
+              :hint="t('preferences.shell-plugins-hint')"
+            />
+          </template>
+          <NSwitch :value="form.shellPluginsEnabled" @update:value="handleShellPluginsToggle" />
+        </NFormItem>
       </NForm>
     </div>
+
+    <!-- Shell (.sh) plugin Must-Read security dialog -->
+    <NModal v-model:show="showShellMustRead" :mask-closable="true" transform-origin="center">
+      <NCard
+        :title="t('preferences.shell-plugins-must-read-title')"
+        closable
+        class="shell-must-read-modal"
+        :bordered="false"
+        @close="showShellMustRead = false"
+      >
+        <NSpace vertical :size="12">
+          <NAlert type="warning" :show-icon="true">
+            {{ t('preferences.shell-plugins-must-read-p1') }}
+          </NAlert>
+          <NText>{{ t('preferences.shell-plugins-must-read-p2') }}</NText>
+          <NText depth="3">{{ t('preferences.shell-plugins-must-read-p3') }}</NText>
+          <NCheckbox v-model:checked="shellMustReadAck">
+            {{ t('preferences.shell-plugins-must-read-ack') }}
+          </NCheckbox>
+        </NSpace>
+        <template #footer>
+          <NSpace justify="end">
+            <NButton @click="showShellMustRead = false">{{ t('app.cancel') }}</NButton>
+            <NButton type="warning" :disabled="!shellMustReadAck" @click="confirmEnableShellPlugins">
+              {{ t('preferences.shell-plugins-must-read-confirm') }}
+            </NButton>
+          </NSpace>
+        </template>
+      </NCard>
+    </NModal>
 
     <!-- Database records viewer modal -->
     <NModal v-model:show="showDbBrowse" :mask-closable="true" transform-origin="center">
@@ -792,6 +853,10 @@ onMounted(async () => {
   align-items: center;
   gap: 16px;
   width: 100%;
+}
+.shell-must-read-modal {
+  width: min(500px, calc(100vw - 24px));
+  border-radius: var(--radius-lg, 16px);
 }
 .db-record-modal {
   width: min(760px, calc(100vw - 96px));

@@ -12,6 +12,7 @@ export interface AdvancedForm {
   extensionApiPort: number
   extensionApiSecret: string
   allowRemoteAccess: boolean
+  shellPluginsEnabled: boolean
   logLevel: AppConfig['logLevel']
   aria2LogLevel: AppConfig['aria2LogLevel']
   tempFilesDir: string
@@ -32,6 +33,7 @@ export function buildAdvancedForm(config: AppConfig): AdvancedForm {
     extensionApiPort: config.extensionApiPort,
     extensionApiSecret: config.extensionApiSecret,
     allowRemoteAccess: config.allowRemoteAccess,
+    shellPluginsEnabled: config.shellPluginsEnabled ?? false,
     logLevel: config.logLevel,
     aria2LogLevel: config.aria2LogLevel,
     tempFilesDir: config.tempFilesDir,

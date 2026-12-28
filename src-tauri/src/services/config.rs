@@ -61,6 +61,9 @@ pub struct RuntimeConfig {
     pub notification_click_action: String,
     /// Finished downloads leave the list once announced; files stay (#722).
     pub remove_completed_records: bool,
+    /// Whether high-risk `.sh` shell script plugins are allowed to execute.
+    /// Defaults to `false`; requires explicit user acknowledgment in Advanced Settings.
+    pub shell_plugins_enabled: bool,
     /// When the floating window with speed and progress stays on top
     /// (#669, #718, #726).
     pub float_window: super::float_window::Mode,
@@ -130,6 +133,7 @@ impl Default for RuntimeConfig {
             allow_remote_access: false,
             notification_click_action: "reveal".into(),
             remove_completed_records: false,
+            shell_plugins_enabled: false,
             float_window: super::float_window::Mode::Off,
             clipboard: ClipboardConfig::default(),
         }

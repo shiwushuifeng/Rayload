@@ -135,9 +135,10 @@ fn manifest_name_from_import(filename: &str) -> Result<String, AppError> {
 
 fn safe_script_name(filename: &str) -> Result<&str, AppError> {
     let name = filename.trim();
+    let valid_ext = name.ends_with(".sh") || name.ends_with(".js") || name.ends_with(".wasm");
     if name.is_empty()
         || name.len() > 128
-        || !name.ends_with(".sh")
+        || !valid_ext
         || name.contains(['/', '\\'])
         || name.starts_with('.')
     {
@@ -402,6 +403,80 @@ fn inspect_json(path: &Path, bytes: Vec<u8>) -> Result<PluginInspection, AppErro
     Ok(inspection(filename, normalized, None, &manifest))
 }
 
+fn inspect_js_script(path: &Path, bytes: Vec<u8>) -> Result<PluginInspection, AppError> {
+    let content = decode_utf8(bytes, "JS plugin")?;
+    if content.trim().is_empty() {
+        return Err(AppError::InvalidInput("JS plugin is empty".into()));
+    }
+    let filename = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| AppError::InvalidInput("JS plugin name is invalid".into()))?;
+    safe_script_name(&filename)?;
+    let stem = readable_stem(path);
+    let manifest_json = serde_json::json!({
+        "name": stem,
+        "version": "1.0.0",
+        "description": "Sandboxed JavaScript plugin (Boa zero-I/O runtime)",
+        "type": "script",
+        "runtime": "js",
+        "entry": filename,
+        "permissions": [],
+        "allowedDomains": [],
+        "grantedPermissions": [],
+    });
+    let manifest_text = serde_json::to_string_pretty(&manifest_json)
+        .map_err(|error| AppError::Io(error.to_string()))?;
+    let manifest = PluginManifest::parse(&manifest_text)
+        .map_err(|error| AppError::InvalidInput(policy_message(&error)))?;
+    Ok(inspection(
+        manifest_name_from_import(&filename)?,
+        manifest_text,
+        Some(content),
+        &manifest,
+    ))
+}
+
+fn inspect_wasm_module(path: &Path, bytes: Vec<u8>) -> Result<PluginInspection, AppError> {
+    use base64::Engine;
+    if bytes.len() < 8 || &bytes[..4] != b"\0asm" {
+        return Err(AppError::InvalidInput(
+            "Invalid WebAssembly binary (missing \\0asm header)".into(),
+        ));
+    }
+    let filename = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| AppError::InvalidInput("WASM plugin name is invalid".into()))?;
+    safe_script_name(&filename)?;
+    let stem = readable_stem(path);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let manifest_json = serde_json::json!({
+        "name": stem,
+        "version": "1.0.0",
+        "description": "Sandboxed WebAssembly plugin (wasmi Fuel-metered runtime)",
+        "type": "script",
+        "runtime": "wasm",
+        "entry": filename,
+        "wasmBase64": encoded,
+        "permissions": [],
+        "allowedDomains": [],
+        "grantedPermissions": [],
+    });
+    let manifest_text = serde_json::to_string_pretty(&manifest_json)
+        .map_err(|error| AppError::Io(error.to_string()))?;
+    let manifest = PluginManifest::parse(&manifest_text)
+        .map_err(|error| AppError::InvalidInput(policy_message(&error)))?;
+    Ok(inspection(
+        manifest_name_from_import(&filename)?,
+        manifest_text,
+        None,
+        &manifest,
+    ))
+}
+
 /// Inspects an import from bytes the caller already read.
 fn inspect_import_bytes(path: &Path, bytes: Vec<u8>) -> Result<PluginInspection, AppError> {
     let extension = path
@@ -411,10 +486,12 @@ fn inspect_import_bytes(path: &Path, bytes: Vec<u8>) -> Result<PluginInspection,
         .unwrap_or_default();
     match extension.as_str() {
         "sh" => inspect_script(path, bytes),
+        "js" => inspect_js_script(path, bytes),
+        "wasm" => inspect_wasm_module(path, bytes),
         "zip" => inspect_zip(path, bytes),
         "json" => inspect_json(path, bytes),
         _ => Err(AppError::InvalidInput(
-            "Unsupported plugin file type; use .sh, .json or .zip".into(),
+            "Unsupported plugin file type; use .js, .wasm, .sh, .json or .zip".into(),
         )),
     }
 }
@@ -1019,7 +1096,67 @@ pub async fn plugin_test(app: AppHandle, file: String) -> Result<Value, AppError
         }));
     }
 
+    if manifest.runtime == "js" {
+        #[cfg(feature = "plugin_engine")]
+        {
+            let entry = manifest
+                .entry
+                .as_deref()
+                .ok_or_else(|| AppError::InvalidInput("JS plugin has no entry".into()))?;
+            let entry = safe_script_name(entry)
+                .map_err(|error| AppError::InvalidInput(error.to_string()))?;
+            let script_path = path.parent().unwrap_or(Path::new(".")).join(entry);
+            let source = std::fs::read_to_string(&script_path)
+                .map_err(|error| AppError::NotFound(format!("JS plugin script missing: {error}")))?;
+            return crate::plugin_sandbox::run_js_sandbox(
+                source,
+                serde_json::json!({ "plugin": manifest.name, "method": "test" }),
+                policy,
+                plugin_cookie_store(&app),
+            )
+            .await;
+        }
+        #[cfg(not(feature = "plugin_engine"))]
+        return Err(AppError::InvalidInput(
+            "JS sandbox plugins require the full build".into(),
+        ));
+    }
+
+    if manifest.runtime == "wasm" {
+        #[cfg(feature = "plugin_engine")]
+        {
+            use base64::Engine;
+            let raw_doc: Value = serde_json::from_str(&content)
+                .map_err(|e| AppError::InvalidInput(format!("Invalid WASM manifest: {e}")))?;
+            let wasm_bytes = if let Some(b64) = raw_doc.get("wasmBase64").and_then(Value::as_str) {
+                base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|e| AppError::InvalidInput(format!("Invalid wasmBase64: {e}")))?
+            } else if let Some(entry) = manifest.entry.as_deref() {
+                let entry = safe_script_name(entry)?;
+                std::fs::read(path.parent().unwrap_or(Path::new(".")).join(entry))
+                    .map_err(|e| AppError::NotFound(format!("WASM binary missing: {e}")))?
+            } else {
+                return Err(AppError::InvalidInput("WASM plugin has no binary".into()));
+            };
+            return crate::plugin_sandbox::run_wasm_sandbox(wasm_bytes).await;
+        }
+        #[cfg(not(feature = "plugin_engine"))]
+        return Err(AppError::InvalidInput(
+            "WASM sandbox plugins require the full build".into(),
+        ));
+    }
+
     if manifest.runtime == "script" {
+        let shell_allowed = match app.try_state::<crate::services::config::RuntimeConfigState>() {
+            Some(state) => state.snapshot().await.shell_plugins_enabled,
+            None => false,
+        };
+        if !shell_allowed {
+            return Err(AppError::InvalidInput(
+                "Shell (.sh) plugins are disabled. Enable them in Settings -> Advanced after reading the security notice.".into(),
+            ));
+        }
         #[cfg(feature = "plugin_engine")]
         {
             let entry = manifest
@@ -1032,7 +1169,12 @@ pub async fn plugin_test(app: AppHandle, file: String) -> Result<Value, AppError
             if !script.exists() {
                 return Err(AppError::NotFound("Plugin script is missing".into()));
             }
+            let sandbox_cwd = std::env::temp_dir().join("rayload-plugin-sandbox");
+            let _ = std::fs::create_dir_all(&sandbox_cwd);
             let mut command = tokio::process::Command::new(shell_path());
+            command.env_clear();
+            command.env("PATH", safe_script_path());
+            command.current_dir(&sandbox_cwd);
             command.arg(script);
             for (name, env_value) in policy.script_environment(&plugin_cookie_store(&app)) {
                 command.env(name, env_value);
@@ -1066,7 +1208,12 @@ pub async fn plugin_test(app: AppHandle, file: String) -> Result<Value, AppError
 
     #[cfg(feature = "plugin_engine")]
     {
+        let sandbox_cwd = std::env::temp_dir().join("rayload-plugin-sandbox");
+        let _ = std::fs::create_dir_all(&sandbox_cwd);
         let mut command = tokio::process::Command::new(shell_path());
+        command.env_clear();
+        command.env("PATH", safe_script_path());
+        command.current_dir(&sandbox_cwd);
         command.args([
             "-c",
             "while IFS= read -r line; do printf '%s\\n' \"$line\"; done",
@@ -1111,6 +1258,21 @@ fn shell_path() -> &'static str {
 #[cfg(not(any(target_os = "android", target_os = "linux")))]
 fn shell_path() -> &'static str {
     "sh"
+}
+
+fn safe_script_path() -> &'static str {
+    #[cfg(target_os = "android")]
+    {
+        "/system/bin:/system/xbin"
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        "/usr/bin:/bin"
+    }
+    #[cfg(windows)]
+    {
+        ""
+    }
 }
 
 #[cfg(test)]
