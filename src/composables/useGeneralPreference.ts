@@ -11,6 +11,7 @@ export interface GeneralForm {
   brandLogoStyle: AppConfig['brandLogoStyle']
   androidAppIcon: AppConfig['androidAppIcon']
   taskCardMode: AppConfig['taskCardMode']
+  taskActionBarMode: NonNullable<AppConfig['taskActionBarMode']>
   showLogoWhenEmpty: boolean
   reduceMotion: boolean
   sidebarTaskCounts: boolean
@@ -70,6 +71,7 @@ export function buildGeneralForm(config: AppConfig): GeneralForm {
     brandLogoStyle: config.brandLogoStyle,
     androidAppIcon: config.androidAppIcon,
     taskCardMode: config.taskCardMode,
+    taskActionBarMode: config.taskActionBarMode ?? 'fit',
     showLogoWhenEmpty: config.showLogoWhenEmpty,
     reduceMotion: config.reduceMotion,
     sidebarTaskCounts: config.sidebarTaskCounts,

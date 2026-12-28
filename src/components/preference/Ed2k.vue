@@ -504,8 +504,9 @@ onMounted(() => {
 }
 .ed2k-search-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   min-height: 34px;
 }
 .ed2k-search-status {
@@ -514,6 +515,13 @@ onMounted(() => {
   font-size: var(--font-size-xs);
   line-height: 1.4;
   white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .ed2k-search-status {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
 }
 .ed2k-search-icon-stack {
   position: relative;

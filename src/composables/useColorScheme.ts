@@ -9,6 +9,7 @@ import {
   resolveColorScheme,
   type AppColorTokens,
 } from '@shared/utils/colorScheme'
+import { resolveRadiusTokens, type ThemeRadiusScale } from '@shared/utils/themePack'
 import type { GlobalThemeOverrides } from 'naive-ui'
 
 export const APP_COLOR_TOKENS_KEY: InjectionKey<ComputedRef<AppColorTokens>> = Symbol('app-color-tokens')
@@ -64,8 +65,9 @@ export function buildCssVariables(tokens: AppColorTokens): Record<string, string
   }
 }
 
-export function buildNaiveTheme(tokens: AppColorTokens): GlobalThemeOverrides {
+export function buildNaiveTheme(tokens: AppColorTokens, radiusScale?: ThemeRadiusScale): GlobalThemeOverrides {
   const { primary, info, success, warning, error } = tokens
+  const radius = resolveRadiusTokens(radiusScale)
   return {
     common: {
       primaryColor: primary.color,
@@ -114,7 +116,7 @@ export function buildNaiveTheme(tokens: AppColorTokens): GlobalThemeOverrides {
       popoverColor: tokens.surfaceContainerHighest,
       borderColor: tokens.outlineVariant,
       dividerColor: tokens.outlineVariant,
-      borderRadius: '6px',
+      borderRadius: radius.naiveBase,
       fontFamily:
         '"Monospaced Number", "Chinese Quote", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif',
     },
@@ -287,18 +289,35 @@ export function useColorScheme() {
   const preferenceStore = usePreferenceStore()
   const { isDark } = useTheme()
 
-  const currentScheme = computed<ColorSchemeDefinition>(() =>
-    resolveColorScheme(preferenceStore.config.colorScheme, preferenceStore.config.customColorScheme),
-  )
+  const currentScheme = computed<ColorSchemeDefinition>(() => {
+    const resolved = resolveColorScheme(preferenceStore.config.colorScheme, preferenceStore.config.customColorScheme)
+    const explicitVariant = preferenceStore.config.themeVariant
+    if (explicitVariant === 'content') {
+      return { ...resolved, variant: 'content' }
+    }
+    if (explicitVariant === 'tonal') {
+      return { ...resolved, variant: 'source' }
+    }
+    return resolved
+  })
   const materialTheme = computed(() => buildColorSchemeTheme(currentScheme.value))
-  const colorTokens = computed(() => buildAppColorTokens(materialTheme.value, isDark.value))
-  const themeOverrides = computed(() => buildNaiveTheme(colorTokens.value))
+  const surfaceStyle = computed(() => preferenceStore.config.themeSurfaceStyle ?? 'standard')
+  const radiusScale = computed(() => preferenceStore.config.themeRadiusScale ?? 'default')
+  const colorTokens = computed(() => buildAppColorTokens(materialTheme.value, isDark.value, surfaceStyle.value))
+  const themeOverrides = computed(() => buildNaiveTheme(colorTokens.value, radiusScale.value))
 
   watchEffect(() => {
     const root = document.documentElement.style
     for (const [name, value] of Object.entries(buildCssVariables(colorTokens.value))) {
       root.setProperty(name, value)
     }
+    const radius = resolveRadiusTokens(radiusScale.value)
+    root.setProperty('--radius-xs', radius.xs)
+    root.setProperty('--radius-sm', radius.sm)
+    root.setProperty('--radius-md', radius.md)
+    root.setProperty('--radius-lg', radius.lg)
+    root.setProperty('--radius-xl', radius.xl)
+    root.setProperty('--radius-2xl', radius['2xl'])
   })
 
   return { currentScheme, colorTokens, themeOverrides }

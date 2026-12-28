@@ -575,7 +575,7 @@ onBeforeUnmount(() => {
 }
 .wt-qr-box {
   padding: 8px;
-  background: #fffaf0;
+  background: var(--m3-qr-surface, #fffaf0);
   border-radius: var(--radius-md);
 }
 .wt-qr-box img {
@@ -677,8 +677,11 @@ onBeforeUnmount(() => {
 }
 .wt-upload-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 13px;
 }
 .wt-file-meta {
@@ -694,8 +697,9 @@ onBeforeUnmount(() => {
 }
 .wt-file-sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: 12px;
   color: var(--m3-on-surface-variant);
 }

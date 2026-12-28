@@ -1,13 +1,16 @@
 <script setup lang="ts">
 /** @fileoverview Action buttons for individual task items. */
-import { computed } from 'vue'
+import { computed, h, type Component } from 'vue'
+import { getActivePinia } from 'pinia'
 import { useI18n } from 'vue-i18n'
+import { useMediaQuery } from '@vueuse/core'
 import { canFinishMedia } from '@shared/utils/media'
 import { TASK_STATUS } from '@shared/constants'
-import { NIcon } from 'naive-ui'
+import { NDropdown, NIcon, type DropdownOption } from 'naive-ui'
 import MTooltip from '@/components/common/MTooltip.vue'
 import { triggerHaptic } from '@/composables/useHaptics'
 import { usePlatform } from '@/composables/usePlatform'
+import { usePreferenceStore } from '@/stores/preference'
 import {
   PauseOutline,
   PlayOutline,
@@ -24,9 +27,9 @@ import {
   DocumentTextOutline,
   CubeOutline,
   PlayCircleOutline,
+  EllipsisHorizontalOutline,
 } from '@vicons/ionicons5'
 import SendToDeviceIcon from './SendToDeviceIcon.vue'
-import { type Component } from 'vue'
 import type { Aria2Task } from '@shared/types'
 import { getBtLifecycleState } from '@/composables/useBtLifecycle'
 import { getSharingActionLabelKey, getTaskSharingState } from '@shared/utils/task'
@@ -66,6 +69,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { isAndroid } = usePlatform()
+const preferenceStore = getActivePinia() ? usePreferenceStore() : null
+const isMobileViewport = useMediaQuery('(max-width: 768px), (pointer: coarse)')
+const actionBarMode = computed(() => preferenceStore?.config.taskActionBarMode ?? 'fit')
+const shouldStreamlineActions = computed(
+  () => props.density === 'compact' && !props.minimal && isMobileViewport.value && actionBarMode.value === 'compact',
+)
 const androidFolderLabel = computed(() => t('task.open-file'))
 const desktopFolderLabel = computed(() => t('task.show-in-folder'))
 const folderActionLabel = computed(() => (isAndroid.value ? androidFolderLabel.value : desktopFolderLabel.value))
@@ -298,7 +307,7 @@ const actions = computed(() => {
       : []),
   ].filter((a) => !primaryKeys.has(a.key))
 
-  const full = [...leading, ...common, ...trailing]
+  const fullOrdered = [...leading, ...common, ...trailing]
     .filter(
       (action) =>
         action.key !== 'folder' ||
@@ -310,14 +319,99 @@ const actions = computed(() => {
     .map((action) =>
       action.key === 'retry' || action.key === 'redownload' ? { ...action, disabled: props.pending } : action,
     )
-    .reverse()
 
   if (props.minimal) {
     return [{ key: 'info', icon: InformationCircleOutline, label: t('task.task-detail-title'), event: 'show-info' }]
   }
-  if (props.density === 'detail') return full.filter((action) => action.key !== 'info')
-  return full
+  if (props.density === 'detail') return fullOrdered.filter((action) => action.key !== 'info').reverse()
+
+  if (shouldStreamlineActions.value && fullOrdered.length > 5) {
+    const hasSpecializedOpen = fullOrdered.some((a) => a.key === 'install-apk' || a.key === 'preview-media')
+    const foldKeys = new Set<string>(['checksum', 'link'])
+    if (isAndroid.value && hasSpecializedOpen) {
+      foldKeys.add('folder')
+    }
+    let kept = fullOrdered.filter((a) => !foldKeys.has(a.key))
+    let folded = fullOrdered.filter((a) => foldKeys.has(a.key))
+    // Keep total bar slots (including the "more" trigger) at most 6 on mobile.
+    if (folded.length > 0 && kept.length >= 6) {
+      const redownload = kept.find((a) => a.key === 'redownload')
+      if (redownload) {
+        kept = kept.filter((a) => a.key !== 'redownload')
+        folded = [redownload, ...folded]
+      }
+    }
+    if (folded.length > 0) {
+      const keptNonDestructive = kept.filter((a) => !destructiveKeys.has(a.key))
+      const keptDestructive = kept.filter((a) => destructiveKeys.has(a.key))
+      const moreDef: ActionDef = {
+        key: 'more',
+        icon: EllipsisHorizontalOutline,
+        label: t('task.more-actions'),
+        event: 'more',
+      }
+      return [...keptNonDestructive, moreDef, ...keptDestructive].reverse()
+    }
+  }
+
+  return fullOrdered.reverse()
 })
+
+const overflowActions = computed<ActionDef[]>(() => {
+  if (!shouldStreamlineActions.value || props.task.remote) return []
+  const visibleKeys = new Set(actions.value.map((a) => a.key))
+  if (!visibleKeys.has('more')) return []
+  const candidates: ActionDef[] = []
+  const status = props.task.status
+  const sharing = getTaskSharingState(props.task)
+  if ((status === TASK_STATUS.COMPLETE || status === TASK_STATUS.REMOVED) && !visibleKeys.has('redownload')) {
+    candidates.push({
+      key: 'redownload',
+      icon: RefreshOutline,
+      label: t('task.restart-task'),
+      event: 'redownload',
+      disabled: props.pending,
+    })
+  }
+  if ((status === TASK_STATUS.COMPLETE || status === TASK_STATUS.REMOVED || sharing) && !visibleKeys.has('folder')) {
+    candidates.push({
+      key: 'folder',
+      icon: FolderOpenOutline,
+      label: folderActionLabel.value,
+      event: 'folder',
+    })
+  }
+  if ((status === TASK_STATUS.COMPLETE || status === TASK_STATUS.REMOVED || sharing) && !visibleKeys.has('checksum')) {
+    candidates.push({
+      key: 'checksum',
+      icon: ShieldCheckmarkOutline,
+      label: t('task.sha256'),
+      event: 'checksum',
+    })
+  }
+  if (!visibleKeys.has('link')) {
+    candidates.push({
+      key: 'link',
+      icon: LinkOutline,
+      label: t('task.copy-link'),
+      event: 'copy-link',
+    })
+  }
+  return candidates
+})
+
+const overflowOptions = computed<DropdownOption[]>(() =>
+  overflowActions.value.map((action) => ({
+    key: action.event,
+    label: action.label,
+    disabled: action.disabled,
+    icon: () => h(NIcon, null, { default: () => h(action.icon) }),
+  })),
+)
+
+function onOverflowSelect(key: string | number) {
+  onAction(String(key))
+}
 
 function onAction(event: string) {
   switch (event) {
@@ -392,10 +486,26 @@ function onAction(event: string) {
     tag="ul"
     name="action-item"
     class="task-item-actions"
-    :class="{ 'task-item-actions--compact': props.density === 'compact' }"
+    :class="{
+      'task-item-actions--compact': props.density === 'compact',
+      'task-item-actions--mobile-scroll': actionBarMode === 'scroll',
+    }"
   >
     <li v-for="action in actions" :key="action.key" class="task-item-action-slot">
-      <MTooltip>
+      <NDropdown
+        v-if="action.key === 'more'"
+        trigger="click"
+        placement="bottom-end"
+        :options="overflowOptions"
+        @select="onOverflowSelect"
+      >
+        <button type="button" class="task-item-action" :aria-label="action.label" @click.stop>
+          <span class="task-action-visual" aria-hidden="true">
+            <NIcon class="task-action-icon"><component :is="action.icon" /></NIcon>
+          </span>
+        </button>
+      </NDropdown>
+      <MTooltip v-else>
         <template #trigger>
           <button
             type="button"
@@ -578,28 +688,57 @@ function onAction(event: string) {
 }
 
 @media (max-width: 768px), (pointer: coarse) {
+  .task-item-actions {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .task-item-actions::-webkit-scrollbar {
+    display: none;
+  }
   .task-item-actions:not(.task-item-actions--compact) {
     --task-action-height: 44px;
-    --task-action-padding-x: 6px;
-    --task-action-item-margin: 1px;
+    --task-action-padding-x: 4px;
+    --task-action-item-margin: 0;
     --task-action-icon-size: 20px;
     --task-action-item-max-width: 44px;
     --task-action-button-size: 44px;
-    max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    overflow: visible;
     border-radius: var(--radius-lg);
   }
   .task-item-actions.task-item-actions--compact {
     --task-action-height: 44px;
     --task-action-padding-x: 0;
     --task-action-item-margin: 0;
-    --task-action-icon-size: 15px;
+    --task-action-icon-size: 16px;
     --task-action-item-max-width: 44px;
     --task-action-button-size: 44px;
-    max-width: 100%;
-    overflow: visible;
+    width: 100%;
+  }
+  /* Plan A (default fit & streamlined compact): single row, keep 44px height,
+     flex slot width down cleanly to 34px on 360px phones, scroll only if narrower. */
+  .task-item-actions:not(.task-item-actions--mobile-scroll) .task-item-action-slot {
+    flex: 0 1 44px;
+    width: 44px;
+    min-width: 34px;
+    max-width: 44px;
+    height: 44px;
+  }
+  .task-item-actions:not(.task-item-actions--mobile-scroll) .task-item-action {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+  }
+  /* Scroll mode: strict 44x44px buttons with horizontal touch scrolling. */
+  .task-item-actions.task-item-actions--mobile-scroll .task-item-action-slot {
+    flex: 0 0 44px;
+    width: 44px;
+    min-width: 44px;
+    max-width: 44px;
+    height: 44px;
   }
 }
 </style>

@@ -45,7 +45,7 @@ function shortLabel(dir: string): string {
     v-model:show="popoverVisible"
     trigger="click"
     placement="bottom-end"
-    :width="340"
+    :style="{ width: 'min(340px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' }"
     content-class="dir-popover-content"
   >
     <template #trigger>

@@ -16,6 +16,8 @@
   --m3-surface-container: #eae4e8;
   --m3-surface-container-high: #e1dbe0;
   --m3-surface-container-highest: #d8d3d7;
+  /* Always-light surface for scannable QR codes regardless of theme polarity. */
+  --m3-qr-surface: #fffaf0;
 
   /* ── M3 On-Surface / Text ──────────────────────────────────────── */
   --m3-on-surface: #1d1b1e;
@@ -131,6 +133,21 @@
   --radius-xl: 16px;
   --radius-2xl: 20px;
   --radius-full: 999px;
+
+  /* ── Unified M3 Design System Aliases ──────────────────────────── */
+  --m3-radius-xs: var(--radius-xs);
+  --m3-radius-sm: var(--radius-sm);
+  --m3-radius-md: var(--radius-md);
+  --m3-radius-lg: var(--radius-lg);
+  --m3-radius-xl: var(--radius-xl);
+  --m3-space-xs: 4px;
+  --m3-space-sm: 8px;
+  --m3-space-md: 12px;
+  --m3-space-lg: 16px;
+  --m3-space-xl: 24px;
+  --m3-touch-target: 44px;
+  --m3-card-bg: var(--m3-surface-container-low);
+  --m3-card-border: var(--m3-outline-variant);
   --transition-all: all 0.2s cubic-bezier(0.2, 0, 0, 1);
   --task-motion-enter: 200ms;
   --task-motion-leave: 150ms;

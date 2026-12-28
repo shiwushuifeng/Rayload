@@ -253,6 +253,37 @@ mod export_tests {
     }
 }
 
+/// Exports a validated theme pack JSON document to `save_path`.
+#[tauri::command]
+pub async fn export_theme_pack(save_path: String, content: String) -> Result<String, AppError> {
+    const MAX_THEME_JSON_BYTES: usize = 64 * 1024;
+    let trimmed_path = save_path.trim();
+    if trimmed_path.is_empty() {
+        return Err(AppError::InvalidInput("Export path is required".into()));
+    }
+    if !trimmed_path.to_ascii_lowercase().ends_with(".json") {
+        return Err(AppError::InvalidInput(
+            "Theme export path must end with .json".into(),
+        ));
+    }
+    if content.len() > MAX_THEME_JSON_BYTES {
+        return Err(AppError::InvalidInput(
+            "Theme JSON exceeds maximum allowed size".into(),
+        ));
+    }
+    serde_json::from_str::<serde_json::Value>(&content)
+        .map_err(|_| AppError::InvalidInput("Theme export content must be valid JSON".into()))?;
+
+    let target = PathBuf::from(trimmed_path);
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+    tokio::fs::write(&target, content.as_bytes()).await?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 /// Checks whether a file or directory exists at the given path.
 ///
 /// This command bypasses Tauri's frontend FS scope restrictions, which

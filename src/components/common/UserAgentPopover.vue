@@ -56,7 +56,7 @@ function selectProfile(profile: UserAgentProfile) {
     v-model:show="visible"
     trigger="click"
     placement="bottom-end"
-    :width="320"
+    :style="{ width: 'min(320px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' }"
     content-class="ua-popover-content"
   >
     <template #trigger>

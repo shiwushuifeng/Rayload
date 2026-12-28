@@ -437,7 +437,7 @@ onMounted(() => {
       <NForm
         label-placement="left"
         label-align="left"
-        label-width="260px"
+        :label-width="preferenceLabelWidth"
         size="small"
         class="form-preference bt-settings-form"
         :class="{ 'bt-disabled': !form.bittorrentEnabled }"

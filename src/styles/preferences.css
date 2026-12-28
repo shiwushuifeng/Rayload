@@ -15,7 +15,8 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-width: none;
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--scroll-fade)), transparent);
 }
@@ -208,8 +209,21 @@
   }
 
   .pref-inline-row {
+    flex-wrap: wrap;
     align-items: flex-start;
+    gap: 8px 12px;
     min-height: 44px;
+  }
+
+  .form-preference .n-radio-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    row-gap: 6px;
+  }
+
+  .form-preference .n-input-group {
+    max-width: 100%;
   }
 }
 

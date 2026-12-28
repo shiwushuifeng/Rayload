@@ -73,6 +73,8 @@ export interface AppColorTokens {
   statusSuccess: string
 }
 
+import type { ThemeSurfaceStyle } from '@shared/utils/themePack'
+
 const SURFACE_TONES = {
   light: {
     surfaceDim: 84,
@@ -91,6 +93,15 @@ const SURFACE_TONES = {
     surfaceContainer: 12,
     surfaceContainerHigh: 17,
     surfaceContainerHighest: 22,
+  },
+  amoledDark: {
+    surfaceDim: 0,
+    surfaceRaised: 12,
+    surfaceContainerLowest: 0,
+    surfaceContainerLow: 5,
+    surfaceContainer: 8,
+    surfaceContainerHigh: 12,
+    surfaceContainerHighest: 16,
   },
 } as const
 
@@ -167,10 +178,16 @@ function extendedRole(theme: Theme, name: SemanticColorName, dark: boolean): Sta
   )
 }
 
-export function buildAppColorTokens(theme: Theme, dark: boolean): AppColorTokens {
+export function buildAppColorTokens(
+  theme: Theme,
+  dark: boolean,
+  surfaceStyle: ThemeSurfaceStyle = 'standard',
+): AppColorTokens {
   const scheme = dark ? theme.schemes.dark : theme.schemes.light
-  const surfaceTones = dark ? SURFACE_TONES.dark : SURFACE_TONES.light
+  const surfaceTones =
+    dark && surfaceStyle === 'amoled' ? SURFACE_TONES.amoledDark : dark ? SURFACE_TONES.dark : SURFACE_TONES.light
   const neutral = theme.palettes.neutral
+  const highContrast = surfaceStyle === 'high-contrast'
   const primary = schemeRole(
     theme.palettes.primary,
     {
@@ -196,6 +213,14 @@ export function buildAppColorTokens(theme: Theme, dark: boolean): AppColorTokens
   const warning = extendedRole(theme, 'warning', dark)
   const error = extendedRole(theme, 'error', dark)
 
+  const surface = dark && surfaceStyle === 'amoled' ? '#000000' : hexFromArgb(scheme.surface)
+  const onSurface = highContrast ? hexFromArgb(neutral.tone(dark ? 99 : 4)) : hexFromArgb(scheme.onSurface)
+  const onSurfaceVariant = highContrast
+    ? hexFromArgb(neutral.tone(dark ? 88 : 20))
+    : hexFromArgb(scheme.onSurfaceVariant)
+  const outline = highContrast ? hexFromArgb(neutral.tone(dark ? 78 : 28)) : hexFromArgb(scheme.outline)
+  const outlineVariant = highContrast ? hexFromArgb(neutral.tone(dark ? 55 : 48)) : hexFromArgb(scheme.outlineVariant)
+
   return {
     primary,
     tertiary,
@@ -203,9 +228,9 @@ export function buildAppColorTokens(theme: Theme, dark: boolean): AppColorTokens
     success,
     warning,
     error,
-    surface: hexFromArgb(scheme.surface),
-    onSurface: hexFromArgb(scheme.onSurface),
-    onSurfaceVariant: hexFromArgb(scheme.onSurfaceVariant),
+    surface,
+    onSurface,
+    onSurfaceVariant,
     surfaceDim: hexFromArgb(neutral.tone(surfaceTones.surfaceDim)),
     surfaceRaised: hexFromArgb(neutral.tone(surfaceTones.surfaceRaised)),
     surfaceContainerLowest: hexFromArgb(neutral.tone(surfaceTones.surfaceContainerLowest)),
@@ -213,13 +238,13 @@ export function buildAppColorTokens(theme: Theme, dark: boolean): AppColorTokens
     surfaceContainer: hexFromArgb(neutral.tone(surfaceTones.surfaceContainer)),
     surfaceContainerHigh: hexFromArgb(neutral.tone(surfaceTones.surfaceContainerHigh)),
     surfaceContainerHighest: hexFromArgb(neutral.tone(surfaceTones.surfaceContainerHighest)),
-    outline: hexFromArgb(scheme.outline),
-    outlineVariant: hexFromArgb(scheme.outlineVariant),
+    outline,
+    outlineVariant,
     inverseSurface: hexFromArgb(scheme.inverseSurface),
     onInverseSurface: hexFromArgb(scheme.inverseOnSurface),
     statusActive: primary.color,
     statusWaiting: info.color,
-    statusPaused: hexFromArgb(scheme.outline),
+    statusPaused: outline,
     statusError: error.color,
     statusSuccess: success.color,
   }

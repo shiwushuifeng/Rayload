@@ -539,7 +539,7 @@ onBeforeUnmount(() => {
 }
 .lan-pairing__qr {
   padding: 8px;
-  background: #fffaf0;
+  background: var(--m3-qr-surface, #fffaf0);
   border-radius: var(--radius-md);
 }
 .lan-pairing__copy {
@@ -696,13 +696,13 @@ onBeforeUnmount(() => {
   background: var(--m3-surface-container-high);
   border: 1px solid var(--m3-outline-variant);
   border-left: 3px solid var(--device-color, var(--m3-primary));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
 }
 /* Filled with the device color itself so the tap target reads as the swatch
    the color picker will show. */
 .lan-device-icon.online {
-  color: #fff;
+  color: var(--m3-on-primary);
   background: var(--device-color, var(--m3-primary));
   border-color: transparent;
   border-left-color: var(--device-color, var(--m3-primary));

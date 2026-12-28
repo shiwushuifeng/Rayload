@@ -69,6 +69,7 @@ import PreferenceHintLabel from './PreferenceHintLabel.vue'
 import PreferenceCheckboxGrid from './PreferenceCheckboxGrid.vue'
 import PreferenceAssociations from './PreferenceAssociations.vue'
 import NavigationCustomization from './NavigationCustomization.vue'
+import ThemeCustomizationSection from './ThemeCustomizationSection.vue'
 import AndroidUpdateCheck from './AndroidUpdateCheck.vue'
 import { UI_SCALE_STEPS } from '@/composables/useInterfaceScale'
 import { usePreferenceLabelWidth } from '@/composables/usePreferenceLabelWidth'
@@ -367,6 +368,12 @@ const taskCardModeOptions = computed(() => [
   { label: t('preferences.task-card-mode-compact'), value: 'compact' },
 ])
 
+const taskActionBarModeOptions = computed(() => [
+  { label: t('preferences.task-action-bar-mode-fit'), value: 'fit' },
+  { label: t('preferences.task-action-bar-mode-compact'), value: 'compact' },
+  { label: t('preferences.task-action-bar-mode-scroll'), value: 'scroll' },
+])
+
 function handleCheckUpdate() {
   appStore.requestUpdateCheck()
 }
@@ -409,13 +416,13 @@ onMounted(async () => {
         size="small"
         class="form-preference"
       >
-        <NFormItem v-if="isAndroid">
+        <NFormItem>
           <template #label>
             <span class="ai-label">{{ t('ai.title') }}<AiTestBadge /></span>
           </template>
           <NSwitch v-model:value="form.aiDownloadEnabled" style="min-height: 44px" />
         </NFormItem>
-        <AiSettings v-if="isAndroid && form.aiDownloadEnabled" />
+        <AiSettings v-if="form.aiDownloadEnabled" />
         <NFormItem :label="t('about.app-version')">
           <NSpace :size="8" align="center">
             <MTooltip>
@@ -590,6 +597,7 @@ onMounted(async () => {
             />
           </div>
         </NFormItem>
+        <ThemeCustomizationSection />
         <NFormItem :label="t('preferences.brand-logo')">
           <NSelect v-model:value="form.brandLogoStyle" :options="brandLogoOptions" class="pref-control-auto" />
         </NFormItem>
@@ -613,6 +621,19 @@ onMounted(async () => {
         <NFormItem :label="t('preferences.task-card-mode')">
           <NRadioGroup v-model:value="form.taskCardMode">
             <NRadioButton v-for="option in taskCardModeOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </NRadioButton>
+          </NRadioGroup>
+        </NFormItem>
+        <NFormItem>
+          <template #label>
+            <PreferenceHintLabel
+              :label="t('preferences.task-action-bar-mode')"
+              :hint="t('preferences.task-action-bar-mode-hint')"
+            />
+          </template>
+          <NRadioGroup v-model:value="form.taskActionBarMode" class="pref-radio-wrap">
+            <NRadioButton v-for="option in taskActionBarModeOptions" :key="option.value" :value="option.value">
               {{ option.label }}
             </NRadioButton>
           </NRadioGroup>
@@ -754,7 +775,7 @@ onMounted(async () => {
           </NCollapse>
         </div>
 
-        <NavigationCustomization v-if="isAndroid" />
+        <NavigationCustomization />
 
         <!-- ⑪ Startup & Tray -->
         <NDivider title-placement="left">{{ t('preferences.startup-behavior') }}</NDivider>
@@ -873,6 +894,20 @@ onMounted(async () => {
 }
 .pref-control-language {
   min-width: 260px;
+}
+
+.pref-radio-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  row-gap: 6px;
+}
+
+@media (max-width: 768px) {
+  .pref-control-language {
+    min-width: 0;
+    width: 100%;
+  }
 }
 
 /* ── System info version badge ─────────────────────────────────────── */
