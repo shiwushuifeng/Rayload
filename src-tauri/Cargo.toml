@@ -10,7 +10,7 @@ edition = "2021"
 default = ["lite"]
 lite = []
 full = ["plugin_engine"]
-plugin_engine = []
+plugin_engine = ["dep:boa_engine", "dep:wasmi"]
 cli = ["dep:serde_yaml", "dep:dialoguer", "dep:comfy-table"]
 fdroid = []
 
@@ -74,7 +74,7 @@ urlencoding = "2"
 regex = "1"
 ipnet = "2"
 if-addrs = "0.13"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 tokio-tungstenite = "0.28"
 futures-util = "0.3"
 tauri-plugin-log = "2.8.0"
@@ -101,6 +101,8 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 serde_yaml = { version = "0.9", optional = true }
 dialoguer = { version = "0.11", optional = true }
 comfy-table = { version = "7", optional = true }
+boa_engine = { version = "0.21", optional = true }
+wasmi = { version = "0.40", optional = true }
 
 # Desktop-only integrations. Tauri itself is duplicated here so the tray
 # feature and desktop plugins never have to resolve an Android backend.
@@ -116,7 +118,10 @@ clap = { version = "4", features = ["derive", "env"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Security_Cryptography",
+    "Win32_System_Memory",
     "Win32_System_Power",
     "Win32_System_Com",
     "Win32_System_Registry",
