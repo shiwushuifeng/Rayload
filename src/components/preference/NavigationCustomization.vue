@@ -6,6 +6,7 @@ import { NDivider, NIcon, NSwitch } from 'naive-ui'
 import {
   ExtensionPuzzleOutline,
   InformationCircleOutline,
+  SparklesOutline,
   StatsChartOutline,
   SunnyOutline,
   SwapHorizontalOutline,
@@ -25,6 +26,7 @@ const items = computed(() => [
   { key: 'statistics' as const, label: t('navigation.statistics'), icon: StatsChartOutline },
   { key: 'lan-devices' as const, label: t('navigation.lan-devices'), icon: WifiOutline },
   { key: 'web-transfer' as const, label: t('navigation.web-transfer'), icon: SwapHorizontalOutline },
+  { key: 'ai-download' as const, label: t('navigation.ai-download'), icon: SparklesOutline },
   { key: 'plugins' as const, label: t('navigation.plugins'), icon: ExtensionPuzzleOutline },
   { key: 'trash' as const, label: t('navigation.trash'), icon: TrashOutline },
   { key: 'about' as const, label: t('navigation.about'), icon: InformationCircleOutline },

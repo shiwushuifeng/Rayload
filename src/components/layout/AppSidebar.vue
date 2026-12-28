@@ -9,6 +9,7 @@ import {
   InformationCircleOutline,
   ExtensionPuzzleOutline,
   SettingsOutline,
+  SparklesOutline,
   StatsChartOutline,
   SunnyOutline,
   SwapHorizontalOutline,
@@ -50,9 +51,11 @@ const keepAwakeVisible = computed(() => !props.compact || isItemVisible('keep-aw
 const statisticsVisible = computed(() => !props.compact || isItemVisible('statistics'))
 const isLanDevices = computed(() => route.name === 'lan-devices')
 const isWebTransfer = computed(() => route.name === 'web-transfer')
+const isAiDownload = computed(() => route.name === 'ai-download')
 const isPlugins = computed(() => route.name === 'plugins')
 const lanVisible = computed(() => buildInfo.info.lan && (!props.compact || isItemVisible('lan-devices')))
 const webTransferVisible = computed(() => buildInfo.info.lan && (!props.compact || isItemVisible('web-transfer')))
+const aiDownloadVisible = computed(() => isItemVisible('ai-download'))
 const pluginsVisible = computed(() => !props.compact || isItemVisible('plugins'))
 
 function showAbout(): void {
@@ -146,6 +149,22 @@ function enterKeepAwake(): void {
           </RouterLink>
         </template>
         {{ t('navigation.web-transfer') }}
+      </MTooltip>
+      <MTooltip v-if="aiDownloadVisible" placement="right" :disabled="props.compact">
+        <template #trigger>
+          <RouterLink
+            :to="{ name: 'ai-download' }"
+            class="sidebar-item"
+            :class="{ active: isAiDownload }"
+            :aria-label="t('navigation.ai-download')"
+            :aria-current="isAiDownload ? 'page' : undefined"
+            @click="triggerHaptic"
+          >
+            <NIcon :size="18" aria-hidden="true"><SparklesOutline /></NIcon>
+            <span class="sidebar-label">{{ t('navigation.ai-download') }}</span>
+          </RouterLink>
+        </template>
+        {{ t('navigation.ai-download') }}
       </MTooltip>
       <MTooltip v-if="pluginsVisible" placement="right" :disabled="props.compact">
         <template #trigger>

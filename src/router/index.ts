@@ -23,6 +23,11 @@ const router = createRouter({
           component: () => import('@/views/WebTransferView.vue'),
         },
         {
+          path: '/ai-download',
+          name: 'ai-download',
+          component: () => import('@/views/AiDownloadView.vue'),
+        },
+        {
           path: '/plugins',
           name: 'plugins',
           component: () => import('@/views/PluginsView.vue'),

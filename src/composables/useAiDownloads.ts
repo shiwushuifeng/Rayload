@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { getRayloadNativeBridge } from './useAndroidNative'
 import {
   adapters,
@@ -11,19 +12,21 @@ import {
 
 export async function aiRequest(request: object) {
   const bridge = getRayloadNativeBridge()
-  if (!bridge?.startAiRequest || !bridge.pollAiRequest) throw Error('bridge')
-  const id = bridge.startAiRequest(JSON.stringify(request))
-  const deadline = Date.now() + 30000
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    const reply = bridge.pollAiRequest(id)
-    if (reply) {
-      const response: { data?: string | null } = JSON.parse(reply)
-      if (typeof response.data !== 'string') throw Error('request')
-      return response.data
+  if (bridge?.startAiRequest && bridge.pollAiRequest) {
+    const id = bridge.startAiRequest(JSON.stringify(request))
+    const deadline = Date.now() + 30000
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const reply = bridge.pollAiRequest(id)
+      if (reply) {
+        const response: { data?: string | null } = JSON.parse(reply)
+        if (typeof response.data !== 'string') throw Error('request')
+        return response.data
+      }
     }
+    throw Error('timeout')
   }
-  throw Error('timeout')
+  return invoke<string>('ai_download_request', { request })
 }
 export async function loadSettings(): Promise<Settings> {
   const settings: Settings = JSON.parse(await aiRequest({ op: 'load' }))
