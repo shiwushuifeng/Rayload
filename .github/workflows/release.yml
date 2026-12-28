@@ -325,6 +325,100 @@ jobs:
             ${{ env.CLI_PATH }}.sha256
           if-no-files-found: error
 
+  windows:
+    name: Build Windows (${{ matrix.arch }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: pnpm
+
+      - name: Set up Rust
+        shell: pwsh
+        run: |
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern '^channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if (-not $channel) { throw "rust-toolchain.toml has no channel" }
+          rustup toolchain install $channel --profile minimal --target ${{ matrix.target }}
+          rustup override set $channel
+          rustc -V
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: windows-${{ matrix.arch }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve release version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          }
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Windows NSIS installer and binary
+        shell: pwsh
+        run: |
+          pnpm tauri build --target ${{ matrix.target }} --bundles nsis --features plugin_engine
+
+      - name: Package Windows NSIS and portable ZIP artifacts
+        shell: pwsh
+        run: |
+          $ver = $env:RELEASE_VERSION
+          $arch = '${{ matrix.arch }}'
+          $target = '${{ matrix.target }}'
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+
+          $nsisDir = "src-tauri/target/$target/release/bundle/nsis"
+          $setup = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found in $nsisDir" }
+          $setupName = "Rayload-$ver-windows-$arch-setup.exe"
+          $setupDest = "dist-windows/$setupName"
+          Copy-Item $setup.FullName $setupDest -Force
+          $hash = (Get-FileHash $setupDest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $setupName" | Out-File -FilePath "$setupDest.sha256" -Encoding ascii -NoNewline
+
+          node scripts/package-windows-portable.mjs --arch $arch --target $target --version $ver --outDir dist-windows
+          Get-ChildItem dist-windows
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rayload-windows-${{ matrix.arch }}
+          path: |
+            dist-windows/Rayload-*-windows-${{ matrix.arch }}-setup.exe
+            dist-windows/Rayload-*-windows-${{ matrix.arch }}-setup.exe.sha256
+            dist-windows/Rayload-*-windows-${{ matrix.arch }}-portable.zip
+            dist-windows/Rayload-*-windows-${{ matrix.arch }}-portable.zip.sha256
+          if-no-files-found: error
+
   # Publishing needs a tag push, every build job, and working signing secrets,
   # so a manual or secret-less run can never ship an unsigned package.
   publish:
@@ -333,6 +427,7 @@ jobs:
     needs:
       - android
       - cli
+      - windows
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
@@ -363,6 +458,10 @@ jobs:
           for variant in full-arm64 lite-arm64 fdroid-arm64 demo-arm64; do
             test -f "dist/Rayload-${VERSION}-${variant}.apk"
           done
+          for arch in x86_64 arm64; do
+            test -f "dist/Rayload-${VERSION}-windows-${arch}-setup.exe"
+            test -f "dist/Rayload-${VERSION}-windows-${arch}-portable.zip"
+          done
           test -f "dist/rayload-cli-v${VERSION}-linux-x86_64.tar.gz"
           ls -l dist
 
@@ -372,7 +471,7 @@ jobs:
           VERSION="${RELEASE_VERSION:?release version was not resolved}"
           cd dist
           shopt -s nullglob
-          ASSETS=( *.apk *.tar.gz )
+          ASSETS=( *.apk *.tar.gz *.exe *.zip )
           if [ "${#ASSETS[@]}" -eq 0 ]; then
             echo "No release assets were downloaded." >&2
             exit 1
