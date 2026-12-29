@@ -26,6 +26,7 @@ const props = defineProps<{
   item: AiApprovalItem | null
   destinationOptions: Array<{ label: string; value: string }>
   selectedDestination: string
+  useMirror: boolean
   mirrorCount: number
   busy: boolean
   probingMirror: boolean
@@ -34,29 +35,34 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:show': [value: boolean]
   'update:selectedDestination': [value: string]
-  approve: [payload: { item: AiApprovalItem; useMirror: boolean; trustDomain: string | null }]
+  'switch-channel': [viaMirror: boolean]
+  approve: [payload: { item: AiApprovalItem; trustDomain: string | null }]
 }>()
 
 const { t } = useI18n()
-const useMirror = ref(false)
 const trustHost = ref(false)
 const verifying = ref(false)
 const verification = ref<AiCandidateVerification | null>(null)
 
 watch(
   () => [props.show, props.item?.url] as const,
-  async ([visible, url]) => {
-    useMirror.value = false
+  async ([visible, url], _, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    verifying.value = false
     trustHost.value = false
     verification.value = null
     if (!visible || !url) return
     verifying.value = true
     try {
-      verification.value = await verifyAiCandidate(url)
+      const result = await verifyAiCandidate(url)
+      if (current) verification.value = result
     } catch {
-      verification.value = null
+      if (current) verification.value = null
     } finally {
-      verifying.value = false
+      if (current) verifying.value = false
     }
   },
   { immediate: true },
@@ -99,10 +105,9 @@ function handleClose(): void {
 }
 
 function handleApprove(): void {
-  if (!props.item) return
+  if (!props.item || props.busy || props.probingMirror || verifying.value || isHtmlPage.value) return
   emit('approve', {
     item: props.item,
-    useMirror: useMirror.value,
     trustDomain: trustHost.value && displayHost.value ? displayHost.value : null,
   })
 }
@@ -197,23 +202,29 @@ async function handleOpenInBrowser(): Promise<void> {
         />
       </div>
 
-      <div v-if="!isHtmlPage && props.mirrorCount > 0" class="approval-channel-row">
+      <div v-if="(!isHtmlPage || useMirror) && props.mirrorCount > 0" class="approval-channel-row">
         <NButton
           size="small"
           :type="!useMirror ? 'primary' : 'default'"
           :secondary="useMirror"
-          @click="useMirror = false"
+          :disabled="props.busy || props.probingMirror"
+          @click="emit('switch-channel', false)"
         >
-          <template #icon><NIcon><GlobeOutline /></NIcon></template>
+          <template #icon
+            ><NIcon><GlobeOutline /></NIcon
+          ></template>
           {{ t('ai.channel-official') }}
         </NButton>
         <NButton
           size="small"
           :type="useMirror ? 'info' : 'default'"
           :secondary="!useMirror"
-          @click="useMirror = true"
+          :disabled="props.busy || props.probingMirror"
+          @click="emit('switch-channel', true)"
         >
-          <template #icon><NIcon><FlashOutline /></NIcon></template>
+          <template #icon
+            ><NIcon><FlashOutline /></NIcon
+          ></template>
           {{ t('mirror.download-via-mirror') }} ({{ props.mirrorCount }})
         </NButton>
       </div>
@@ -229,13 +240,16 @@ async function handleOpenInBrowser(): Promise<void> {
           {{ t('app.cancel') }}
         </NButton>
         <NButton v-if="isHtmlPage" type="info" class="approval-btn" @click="handleOpenInBrowser">
-          <template #icon><NIcon><OpenOutline /></NIcon></template>
+          <template #icon
+            ><NIcon><OpenOutline /></NIcon
+          ></template>
           {{ t('ai.open-in-browser') }}
         </NButton>
         <NButton
           v-else
           type="primary"
           class="approval-btn"
+          :disabled="verifying"
           :loading="props.busy || props.probingMirror"
           @click="handleApprove"
         >

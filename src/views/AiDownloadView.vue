@@ -64,7 +64,9 @@ const mirrorAvailableUrls = ref<Record<string, number>>({})
 const error = ref('')
 const results = ref<SearchResult | null>(null)
 const showSettingsDrawer = ref(false)
-const approvalItem = ref<AiApprovalItem | null>(null)
+const approvalSource = ref<AiApprovalItem | null>(null)
+const approvalMirror = ref<AiApprovalItem | null>(null)
+const approvalItem = computed(() => approvalMirror.value ?? approvalSource.value)
 const showApprovalModal = ref(false)
 const selectedWebDavTargetId = ref('')
 const downloadDir = ref('')
@@ -81,10 +83,10 @@ const isAiReady = computed(() => {
   return Boolean(keyOk && cfg.model.trim() && hasAnySource)
 })
 
-function needsApproval(item: Resource): boolean {
+function needsApproval(item: Resource, mirror = false): boolean {
   const policy = aiSettings.value?.approvalPolicy ?? 'always'
   if (policy === 'off') return false
-  if (policy === 'external-only' && item.sourceTier === 'basic') return false
+  if (policy === 'external-only' && !mirror && item.sourceTier === 'basic') return false
   const trusted = aiSettings.value?.trustedDomains ?? []
   try {
     const host = new URL(item.url).hostname.toLowerCase()
@@ -201,8 +203,7 @@ async function handleSearch(overrideQuery?: string): Promise<void> {
     } else if (!response.items.length) {
       error.value = t('ai.empty')
     } else if (response.exact && response.items.length === 1 && needsApproval(response.items[0])) {
-      approvalItem.value = response.items[0]
-      showApprovalModal.value = true
+      openApproval(response.items[0])
     }
   } catch (err) {
     const msg = getErrorMessage(err)
@@ -212,11 +213,11 @@ async function handleSearch(overrideQuery?: string): Promise<void> {
   }
 }
 
-async function executeDownload(item: Resource, overrideUrl?: string): Promise<void> {
+async function executeDownload(item: Resource): Promise<void> {
   if (downloadingUrl.value) return
   downloadingUrl.value = item.url
   try {
-    const targetUrl = overrideUrl || item.url
+    const targetUrl = item.url
     const options: Record<string, string> = {}
     if (downloadDir.value) options.dir = downloadDir.value
     if (item.filename) options.out = item.filename
@@ -236,51 +237,56 @@ async function executeDownload(item: Resource, overrideUrl?: string): Promise<vo
   }
 }
 
-async function handleDownload(item: AiApprovalItem): Promise<void> {
-  if (needsApproval(item)) {
-    approvalItem.value = item
-    showApprovalModal.value = true
+function openApproval(source: AiApprovalItem, mirror: AiApprovalItem | null = null): void {
+  approvalSource.value = source
+  approvalMirror.value = mirror
+  showApprovalModal.value = true
+}
+
+async function handleDownload(source: AiApprovalItem, viaMirror = false, switching = false): Promise<void> {
+  if (probingMirrorUrl.value || downloadingUrl.value) return
+  let target = source
+  if (viaMirror) {
+    probingMirrorUrl.value = source.url
+    try {
+      const best = await mirrorStore.probeAndPickBest(source.url)
+      if (!best) {
+        message.warning(t('mirror.probe-none-healthy'))
+        return
+      }
+      target = { ...source, url: best.candidateUrl }
+    } catch (err) {
+      message.error(getErrorMessage(err), { closable: true })
+      return
+    } finally {
+      probingMirrorUrl.value = null
+    }
+  }
+  if (switching && !showApprovalModal.value) return
+  if (switching || needsApproval(target, viaMirror) || target.isPage) {
+    openApproval(source, viaMirror ? target : null)
     return
   }
-  await executeDownload(item)
+  await executeDownload(target)
 }
 
-async function handleMirrorDownload(item: Resource): Promise<void> {
-  if (probingMirrorUrl.value || downloadingUrl.value) return
-  probingMirrorUrl.value = item.url
-  try {
-    const best = await mirrorStore.probeAndPickBest(item.url)
-    if (!best) {
-      message.warning(t('mirror.probe-none-healthy'))
-      return
-    }
-    message.info(t('mirror.switched-toast', { name: best.mirrorName, ms: best.latencyMs }))
-    await executeDownload(item, best.candidateUrl)
-  } catch (err) {
-    message.error(getErrorMessage(err), { closable: true })
-  } finally {
-    probingMirrorUrl.value = null
+function switchChannel(viaMirror: boolean): void {
+  if (approvalSource.value && viaMirror !== Boolean(approvalMirror.value)) {
+    void handleDownload(approvalSource.value, viaMirror, true)
   }
 }
 
-async function handleApprovedDownload(payload: {
-  item: AiApprovalItem
-  useMirror: boolean
-  trustDomain: string | null
-}): Promise<void> {
+async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDomain: string | null }): Promise<void> {
+  if (!showApprovalModal.value || probingMirrorUrl.value || downloadingUrl.value || payload.item !== approvalItem.value)
+    return
   if (payload.trustDomain) {
-    try {
-      await trustAiDomain(payload.trustDomain)
-      void refreshAiStatus()
-    } catch {
-      // Non-fatal; continue with download.
-    }
+    void trustAiDomain(payload.trustDomain)
+      .then(refreshAiStatus)
+      .catch(() => {
+        // Trust is optional and must not delay or duplicate the approved request.
+      })
   }
-  if (payload.useMirror) {
-    await handleMirrorDownload(payload.item)
-  } else {
-    await executeDownload(payload.item)
-  }
+  await executeDownload(payload.item)
 }
 </script>
 
@@ -428,7 +434,7 @@ async function handleApprovedDownload(payload: {
                 class="ai-touch-btn ai-download-btn"
                 :loading="probingMirrorUrl === item.url"
                 :disabled="Boolean(downloadingUrl || (probingMirrorUrl && probingMirrorUrl !== item.url))"
-                @click="handleMirrorDownload(item)"
+                @click="handleDownload(item, true)"
               >
                 <template #icon>
                   <NIcon><FlashOutline /></NIcon>
@@ -493,9 +499,11 @@ async function handleApprovedDownload(payload: {
       :item="approvalItem"
       :destination-options="destinationOptions"
       :selected-destination="selectedWebDavTargetId"
-      :mirror-count="approvalItem ? mirrorAvailableUrls[approvalItem.url] || 0 : 0"
+      :use-mirror="Boolean(approvalMirror)"
+      :mirror-count="approvalSource ? mirrorAvailableUrls[approvalSource.url] || 0 : 0"
       :busy="Boolean(downloadingUrl)"
       :probing-mirror="Boolean(probingMirrorUrl)"
+      @switch-channel="switchChannel"
       @update:selected-destination="(v) => (selectedWebDavTargetId = v)"
       @approve="handleApprovedDownload"
     />
