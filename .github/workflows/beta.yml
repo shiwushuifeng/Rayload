@@ -1,0 +1,343 @@
+name: Beta Build
+
+# Lightweight CI workflow for fast Beta / RC testing builds:
+#   - Android full-arm64 (signed APK when signing secrets are configured)
+#   - Windows x86_64 (NSIS installer + portable ZIP)
+#
+# Triggers:
+#   - Pushing a pre-release tag: `v*-beta*` or `v*-rc*` (auto-publishes GitHub Pre-release)
+#   - Manual `workflow_dispatch` from GitHub Actions UI (optional version & pre-release toggle)
+on:
+  push:
+    tags:
+      - 'v*-beta*'
+      - 'v*-rc*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version override (leave empty to use Cargo.toml version)'
+        required: false
+        default: ''
+        type: string
+      publish_prerelease:
+        description: 'Publish as GitHub Pre-release (creates tag v<version> if needed)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Beta Android APK (full-arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: pnpm
+
+      - name: Set up Rust
+        run: |
+          CHANNEL=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          if [ -z "$CHANNEL" ]; then
+            echo '::error::rust-toolchain.toml has no channel'
+            exit 1
+          fi
+          rustup toolchain install "$CHANNEL" --profile minimal --target aarch64-linux-android
+          rustup override set "$CHANNEL"
+          rustc -V
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: beta-android-arm64
+
+      - name: Set up Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          if [ ! -d "$SDK" ]; then
+            echo "::error::Android SDK not found at $SDK"
+            exit 1
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          CMDLINE_BIN=$(find "$SDK/cmdline-tools" -maxdepth 3 -type d -name bin | sort -V | tail -1)
+          if [ -z "$CMDLINE_BIN" ]; then
+            echo "::error::sdkmanager not found under $SDK/cmdline-tools"
+            exit 1
+          fi
+          echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+
+      - name: Install Android platform, build tools, and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;29.0.14206865"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > src-tauri/gen/android/local.properties
+
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Signing secrets are missing; building unsigned APK."
+            echo "SIGNING_ENABLED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          mkdir -p signing
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > signing/release.jks
+          {
+            echo "storeFile=signing/release.jks"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "password=$ANDROID_KEYSTORE_PASSWORD"
+          } > signing/keystore.properties
+          echo "SIGNING_ENABLED=true" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply Android project configuration
+        run: pnpm android:prepare
+
+      - name: Resolve beta version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          VERSION="${INPUT_VERSION#v}"
+          if [ -z "$VERSION" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "$VERSION" ]; then
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "Could not resolve version" >&2
+            exit 1
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Beta version: $VERSION"
+
+      - name: Build Android full-arm64 APK
+        env:
+          RAYLOAD_VERSION_NAME: ${{ env.RELEASE_VERSION }}
+        run: |
+          pnpm tauri android build --apk --target aarch64 --features plugin_engine
+
+      - name: Collect APK and checksum
+        run: |
+          VERSION="${RELEASE_VERSION:?version not resolved}"
+          mapfile -t APKS < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | sort)
+          APK=""
+          for candidate in "${APKS[@]}"; do
+            case "$candidate" in
+              *universal*release*.apk|*arm64*release*.apk|*aarch64*release*.apk) APK="$candidate"; break ;;
+            esac
+          done
+          if [ -z "$APK" ]; then
+            APK=$(printf '%s\n' "${APKS[@]}" | grep '/release/' | head -1 || true)
+          fi
+          if [ -z "$APK" ]; then
+            echo "No release APK was produced." >&2
+            exit 1
+          fi
+          OUTPUT="Rayload-${VERSION}-android-arm64-v8a.apk"
+          cp "$APK" "$OUTPUT"
+          sha256sum "$OUTPUT" > "$OUTPUT.sha256"
+          echo "APK_PATH=$OUTPUT" >> "$GITHUB_ENV"
+
+      - name: Upload Android beta artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rayload-beta-android-arm64
+          path: |
+            ${{ env.APK_PATH }}
+            ${{ env.APK_PATH }}.sha256
+          if-no-files-found: error
+
+  windows:
+    name: Beta Windows (x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: pnpm
+
+      - name: Set up Rust
+        shell: pwsh
+        run: |
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern '^channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if (-not $channel) { throw "rust-toolchain.toml has no channel" }
+          rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
+          rustup override set $channel
+          rustc -V
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: beta-windows-x86_64
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve beta version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          $ver = ($env:INPUT_VERSION -replace '^v', '').Trim()
+          if (-not $ver -and $env:GITHUB_REF_TYPE -eq 'tag') {
+            $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          }
+          if (-not $ver) {
+            $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          }
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "Beta version: $ver"
+
+      - name: Build Windows NSIS installer and binary
+        shell: pwsh
+        run: |
+          pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --features plugin_engine
+
+      - name: Package Windows NSIS and portable ZIP
+        shell: pwsh
+        run: |
+          $ver = $env:RELEASE_VERSION
+          $arch = 'x86_64'
+          $target = 'x86_64-pc-windows-msvc'
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+
+          $nsisDir = "src-tauri/target/$target/release/bundle/nsis"
+          $setup = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found in $nsisDir" }
+          $setupName = "Rayload-$ver-windows-$arch-setup.exe"
+          $setupDest = "dist-windows/$setupName"
+          Copy-Item $setup.FullName $setupDest -Force
+          $hash = (Get-FileHash $setupDest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $setupName" | Out-File -FilePath "$setupDest.sha256" -Encoding ascii -NoNewline
+
+          node scripts/package-windows-portable.mjs --arch $arch --target $target --version $ver --outDir dist-windows
+          Get-ChildItem dist-windows
+
+      - name: Upload Windows beta artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rayload-beta-windows-x86_64
+          path: |
+            dist-windows/Rayload-*-windows-x86_64-setup.exe
+            dist-windows/Rayload-*-windows-x86_64-setup.exe.sha256
+            dist-windows/Rayload-*-windows-x86_64-portable.zip
+            dist-windows/Rayload-*-windows-x86_64-portable.zip.sha256
+          if-no-files-found: error
+
+  publish-beta:
+    name: Publish GitHub Beta Pre-release
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.publish_prerelease == 'true'
+    needs:
+      - android
+      - windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download beta artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Detect signing configuration
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "SIGNING_ENABLED=false" >> "$GITHUB_ENV"
+            echo "::warning::Signing secrets missing; skipping pre-release publication."
+          else
+            echo "SIGNING_ENABLED=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Resolve version and generate SHA256SUMS
+        if: env.SIGNING_ENABLED == 'true'
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          VERSION="${INPUT_VERSION#v}"
+          if [ -z "$VERSION" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "$VERSION" ]; then
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v$VERSION" >> "$GITHUB_ENV"
+          cd dist
+          shopt -s nullglob
+          ASSETS=( *.apk *.exe *.zip )
+          sha256sum "${ASSETS[@]}" > "SHA256SUMS-v${VERSION}.txt"
+          cat "SHA256SUMS-v${VERSION}.txt"
+
+      - name: Publish GitHub Pre-release
+        if: env.SIGNING_ENABLED == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Rayload ${{ env.RELEASE_TAG }} (Beta)
+          files: dist/*
+          generate_release_notes: true
+          prerelease: true
+          fail_on_unmatched_files: true
