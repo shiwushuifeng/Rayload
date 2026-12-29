@@ -255,8 +255,34 @@ export function validDownload(value: string) {
   }
 }
 
+export type TargetOs = 'android' | 'windows' | 'linux' | 'macos' | 'desktop'
+export type TargetArch = 'arm64' | 'x86_64' | ''
+
+export interface TargetPlatformInfo {
+  os: TargetOs
+  arch?: TargetArch
+}
+
+export type TargetPlatform = TargetPlatformInfo | 'android' | 'desktop'
+
 export interface SourceAdapter {
-  parse(raw: string, source: Source, platform?: 'android' | 'desktop'): Resource[]
+  parse(raw: string, source: Source, platform?: TargetPlatform): Resource[]
+}
+
+function normalizeTargetPlatform(platform?: TargetPlatform): TargetPlatformInfo | null {
+  if (!platform) return null
+  if (typeof platform === 'string') return { os: platform, arch: '' }
+  return platform
+}
+
+function matchesArchFilter(filename: string, arch?: TargetArch): boolean {
+  if (!arch) return true
+  const lower = filename.toLowerCase()
+  const mentionsArm64 = /(?:^|[-_.])(arm64|aarch64)(?:[-_.]|$)/.test(lower)
+  const mentionsX64 = /(?:^|[-_.])(x86_64|amd64|x64)(?:[-_.]|$)/.test(lower)
+  if (arch === 'x86_64' && mentionsArm64 && !mentionsX64) return false
+  if (arch === 'arm64' && mentionsX64 && !mentionsArm64) return false
+  return true
 }
 
 function isOfficialRayloadSource(url: string): boolean {
@@ -267,20 +293,35 @@ function isOfficialRayloadSource(url: string): boolean {
   )
 }
 
-function parseRows(raw: string, source: Source, platform?: 'android' | 'desktop'): Resource[] {
+function parseRows(raw: string, source: Source, platform?: TargetPlatform): Resource[] {
   const document: unknown = JSON.parse(raw)
   const official = isOfficialRayloadSource(source.url)
+  const target = normalizeTargetPlatform(platform)
   const rows: unknown =
     record(document) && Array.isArray(document.assets)
       ? document.assets.flatMap((asset: unknown) => {
           if (!record(asset)) return []
           const filename = clean(asset.name)
+          const lowerName = filename.toLowerCase()
           const type = filename.split('.').pop()?.toLowerCase() || ''
           if (['sha256', 'sha512', 'sig', 'asc', 'txt'].includes(type)) return []
-          // Platform-aware filtering for official Rayload releases:
-          // Android prefers APKs; desktop keeps Windows/Linux packages instead of dropping them.
-          if (official && platform === 'android' && type !== 'apk') return []
-          if (official && platform === 'desktop' && type === 'apk') return []
+          if (official && target) {
+            if (target.os === 'android' && type !== 'apk') return []
+            if (target.os === 'windows') {
+              if (!['exe', 'msi', 'zip'].includes(type)) return []
+              if (lowerName.includes('linux') || lowerName.includes('android')) return []
+              if (!matchesArchFilter(filename, target.arch)) return []
+            } else if (target.os === 'linux') {
+              if (!['gz', 'xz', 'appimage', 'deb', 'rpm'].includes(type)) return []
+              if (lowerName.includes('windows') || lowerName.includes('android')) return []
+              if (!matchesArchFilter(filename, target.arch)) return []
+            } else if (target.os === 'macos') {
+              if (!['dmg', 'zip', 'gz'].includes(type)) return []
+              if (lowerName.includes('windows') || lowerName.includes('linux') || lowerName.includes('android')) return []
+            } else if (target.os === 'desktop' && type === 'apk') {
+              return []
+            }
+          }
           return [
             {
               name: filename,
@@ -366,10 +407,8 @@ export function mergeResults(groups: Resource[][], intent: ReturnType<typeof par
                 ? 100
                 : intent.exact
                   ? names.some((s) => s.includes(q))
-                    ? 10
-                    : text.includes(q)
-                      ? 1
-                      : 0
+                    ? 1
+                    : 0
                   : text.includes(q)
                     ? 1
                     : 0),

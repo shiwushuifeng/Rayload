@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { arch as osArch } from '@tauri-apps/plugin-os'
 import { getRayloadNativeBridge } from './useAndroidNative'
 import { usePlatform } from './usePlatform'
 import {
@@ -13,6 +14,9 @@ import {
   type Source,
   type Inventory,
   type Resource,
+  type TargetArch,
+  type TargetOs,
+  type TargetPlatformInfo,
 } from '@shared/utils/aiDownloads'
 
 export interface AiTestResult {
@@ -255,15 +259,32 @@ async function queryPluginSources(
   return settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
 }
 
+function detectTargetPlatform(): TargetPlatformInfo {
+  const { platform } = usePlatform()
+  const rawOs = platform.value
+  const os: TargetOs =
+    rawOs === 'android' || rawOs === 'windows' || rawOs === 'linux' || rawOs === 'macos' ? rawOs : 'desktop'
+  let arch: TargetArch = ''
+  try {
+    const rawArch = osArch().toLowerCase()
+    if (rawArch === 'aarch64' || rawArch === 'arm64') arch = 'arm64'
+    else if (rawArch === 'x86_64' || rawArch === 'amd64' || rawArch === 'x64') arch = 'x86_64'
+  } catch {
+    // Arch detection unavailable in test/SSR context.
+  }
+  return { os, arch }
+}
+
 async function queryWebSearch(
   config: Settings,
   rawQuery: string,
   terms: string[],
-  platform: 'android' | 'desktop',
+  target: TargetPlatformInfo,
 ): Promise<Resource[]> {
   if (config.enableWebSearch === false) return []
   try {
-    const raw = await aiRequest({ op: 'web_search', text: rawQuery, terms, platform })
+    const platformLabel = target.arch ? `${target.os} (${target.arch})` : target.os
+    const raw = await aiRequest({ op: 'web_search', text: rawQuery, terms, platform: platformLabel })
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
     const out: Resource[] = []
@@ -313,7 +334,7 @@ export async function searchResources(text: string, dir: string) {
   if (!keyOk || !config.model.trim() || (!sources.length && !hasPlugins && !hasWeb)) throw Error('setup')
 
   const intent = await aiRequest({ op: 'model', text }).then(parseIntent)
-  const platform: 'android' | 'desktop' = usePlatform().isAndroid.value ? 'android' : 'desktop'
+  const target = detectTargetPlatform()
 
   const [inventory, basicGroups, pluginItems, webItems] = await Promise.all([
     aiRequest({ op: 'local', dir })
@@ -324,12 +345,12 @@ export async function searchResources(text: string, dir: string) {
         adapters[source.protocol].parse(
           await aiRequest({ op: 'source', id: source.id, terms: intent.terms }),
           source,
-          platform,
+          target,
         ),
       ),
     ),
     queryPluginSources(config, text, intent.terms),
-    queryWebSearch(config, text, intent.terms, platform),
+    queryWebSearch(config, text, intent.terms, target),
   ])
 
   const fulfilledBasic = basicGroups.flatMap((g) => (g.status === 'fulfilled' ? [g.value] : []))
