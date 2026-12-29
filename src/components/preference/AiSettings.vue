@@ -583,7 +583,7 @@ function openPluginsPage(): void {
       {{ t('app.retry') }}
     </NButton>
 
-    <NAlert v-if="status" :type="statusType" size="small" :show-icon="true">
+    <NAlert v-if="status" :type="statusType" :show-icon="true">
       {{ status }}
     </NAlert>
   </div>

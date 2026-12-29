@@ -169,17 +169,17 @@ async function handleOpenInBrowser(): Promise<void> {
         <code class="approval-url-full">{{ verification?.finalUrl || props.item.url }}</code>
       </div>
 
-      <NAlert v-if="verification && !verification.reachable" type="error" size="small" :show-icon="true">
+      <NAlert v-if="verification && !verification.reachable" type="error" :show-icon="true">
         {{ t('ai.verify-unreachable-hint') }}
       </NAlert>
-      <NAlert v-else-if="isHtmlPage" type="info" size="small" :show-icon="true">
+      <NAlert v-else-if="isHtmlPage" type="info" :show-icon="true">
         {{ t('ai.verify-html-hint') }}
       </NAlert>
-      <NAlert v-else-if="verification?.isExecutable" type="warning" size="small" :show-icon="true">
+      <NAlert v-else-if="verification?.isExecutable" type="warning" :show-icon="true">
         {{ t('ai.verify-executable-warn') }}
       </NAlert>
 
-      <NAlert v-if="props.item.local" type="info" size="small" :show-icon="true">
+      <NAlert v-if="props.item.local" type="info" :show-icon="true">
         {{ t('ai.local', { name: props.item.local.name, version: props.item.local.version || '—' }) }}
       </NAlert>
       <div v-else class="approval-local-line">

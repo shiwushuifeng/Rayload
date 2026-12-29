@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getRayloadNativeBridge } from './useAndroidNative'
-import { isAndroid } from './usePlatform'
+import { usePlatform } from './usePlatform'
 import {
   adapters,
   matchLocal,
@@ -313,7 +313,7 @@ export async function searchResources(text: string, dir: string) {
   if (!keyOk || !config.model.trim() || (!sources.length && !hasPlugins && !hasWeb)) throw Error('setup')
 
   const intent = await aiRequest({ op: 'model', text }).then(parseIntent)
-  const platform: 'android' | 'desktop' = isAndroid() ? 'android' : 'desktop'
+  const platform: 'android' | 'desktop' = usePlatform().isAndroid.value ? 'android' : 'desktop'
 
   const [inventory, basicGroups, pluginItems, webItems] = await Promise.all([
     aiRequest({ op: 'local', dir })
