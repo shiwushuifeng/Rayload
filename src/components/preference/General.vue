@@ -17,6 +17,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { arch as osArch, locale as getLocale, version as osVersion } from '@tauri-apps/plugin-os'
 import { usePlatform } from '@/composables/usePlatform'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import {
   DEFAULT_ANDROID_FLOAT_ORB_OPTIONS,
   readAndroidFloatOrbEnabled,
@@ -79,6 +80,7 @@ const preferenceStore = usePreferenceStore()
 const appStore = useAppStore()
 const message = useAppMessage()
 const { isMac, isLinux, isAndroid, platformLabel, archLabel: getArchLabel } = usePlatform()
+const { supportsMobileActionBarMode } = usePlatformCapabilities()
 
 // ─── System info card ────────────────────────────────────────────────
 const sysArch = ref('')
@@ -625,7 +627,7 @@ onMounted(async () => {
             </NRadioButton>
           </NRadioGroup>
         </NFormItem>
-        <NFormItem>
+        <NFormItem v-if="supportsMobileActionBarMode">
           <template #label>
             <PreferenceHintLabel
               :label="t('preferences.task-action-bar-mode')"
