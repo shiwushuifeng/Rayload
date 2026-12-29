@@ -11,9 +11,11 @@ use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
 
 const MIRROR_CONFIG_FILENAME: &str = "mirrors.json";
@@ -621,6 +623,162 @@ pub fn parse_mirrorz_iso_entries(raw: &str) -> Result<Vec<MirrorZResource>, AppE
     Ok(out)
 }
 
+/// Event emitted when a failed task is automatically re-queued via a healthy mirror.
+pub const AUTO_SWITCHED_EVENT: &str = "mirror:auto-switched";
+
+static AUTO_FALLBACK_ATTEMPTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+const MAX_TRACKED_FALLBACK_KEYS: usize = 256;
+
+fn fallback_tracker() -> &'static Mutex<HashSet<String>> {
+    AUTO_FALLBACK_ATTEMPTED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Returns true for Aria2 error codes caused by network/HTTP/DNS failures where
+/// trying an alternate mirror makes sense (excludes user cancel, disk full, permission).
+pub(crate) fn is_network_fallback_error_code(code: Option<&str>) -> bool {
+    matches!(
+        code.map(str::trim),
+        Some("1" | "2" | "3" | "6" | "19" | "21" | "22" | "24" | "29")
+    )
+}
+
+/// Extracts the primary HTTP(S) URI from a single-file non-P2P Aria2 task.
+pub(crate) fn extract_fallback_http_uri(task: &crate::aria2::types::Aria2Task) -> Option<String> {
+    if task.bittorrent.is_some()
+        || task.ed2k.is_some()
+        || task.info_hash.as_deref().is_some_and(|h| !h.is_empty())
+        || task.files.len() != 1
+    {
+        return None;
+    }
+    let uri = task.files[0].uris.first()?.uri.trim();
+    if uri.starts_with("https://") || uri.starts_with("http://") {
+        Some(uri.to_string())
+    } else {
+        None
+    }
+}
+
+fn mark_fallback_attempted(gid: &str, url: &str) -> bool {
+    let mut guard = match fallback_tracker().lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if guard.contains(gid) || guard.contains(url) {
+        return false;
+    }
+    if guard.len() >= MAX_TRACKED_FALLBACK_KEYS {
+        guard.clear();
+    }
+    guard.insert(gid.to_string());
+    guard.insert(url.to_string());
+    true
+}
+
+fn record_fallback_gid(new_gid: &str) {
+    let mut guard = match fallback_tracker().lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if guard.len() >= MAX_TRACKED_FALLBACK_KEYS {
+        guard.clear();
+    }
+    guard.insert(new_gid.to_string());
+}
+
+/// Attempts to recover a failed single-file HTTP(S) task by probing configured
+/// mirrors and re-queuing on the fastest healthy mirror when
+/// `MirrorConfig.enabled && MirrorConfig.auto_fallback_on_error` is active.
+///
+/// Returns `true` if a replacement download was queued (so the caller should
+/// suppress the error notification for the superseded GID).
+pub async fn try_auto_fallback_on_error(
+    app: &AppHandle,
+    task: &crate::aria2::types::Aria2Task,
+) -> bool {
+    if !is_network_fallback_error_code(task.error_code.as_deref()) {
+        return false;
+    }
+    let Some(original_url) = extract_fallback_http_uri(task) else {
+        return false;
+    };
+    let Ok(snapshot) = get_config_snapshot(app) else {
+        return false;
+    };
+    if !snapshot.config.enabled || !snapshot.config.auto_fallback_on_error {
+        return false;
+    }
+    if !mark_fallback_attempted(&task.gid, &original_url) {
+        return false;
+    }
+    let candidates = match_candidates(
+        &original_url,
+        &snapshot.config.user_rules,
+        &snapshot.plugin_rules,
+    );
+    if candidates.is_empty() {
+        return false;
+    }
+    let probed = probe_candidates_sorted(&candidates).await;
+    let Some(best) = probed
+        .into_iter()
+        .find(|r| r.ok && r.candidate_url != original_url)
+    else {
+        return false;
+    };
+    let Some(engine_state) = app.try_state::<crate::services::tasks::TaskServiceState>() else {
+        return false;
+    };
+
+    let mut opts = serde_json::Map::new();
+    if !task.dir.trim().is_empty() {
+        opts.insert("dir".into(), Value::String(task.dir.clone()));
+    }
+    if let Some(filename) = Path::new(&task.files[0].path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.trim().is_empty())
+    {
+        opts.insert("out".into(), Value::String(filename.to_string()));
+    }
+
+    match engine_state
+        .0
+        .add_uri(vec![best.candidate_url.clone()], Value::Object(opts))
+        .await
+    {
+        Ok(new_gid) => {
+            record_fallback_gid(&new_gid);
+            let _ = engine_state.0.remove_download_result(&task.gid).await;
+            log::info!(
+                "mirror:auto-fallback old_gid={} new_gid={} mirror={} latency_ms={}",
+                task.gid,
+                new_gid,
+                best.mirror_name,
+                best.latency_ms
+            );
+            let _ = app.emit(
+                AUTO_SWITCHED_EVENT,
+                serde_json::json!({
+                    "oldGid": task.gid,
+                    "newGid": new_gid,
+                    "mirrorName": best.mirror_name,
+                    "latencyMs": best.latency_ms,
+                    "candidateUrl": best.candidate_url,
+                }),
+            );
+            true
+        }
+        Err(err) => {
+            log::warn!(
+                "mirror:auto-fallback add_uri failed old_gid={} error={err}",
+                task.gid
+            );
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,5 +938,22 @@ mod tests {
             "https://mirrors.tuna.tsinghua.edu.cn/debian-cd/current/amd64/iso-cd/debian-12.0-amd64-netinst.iso"
         );
         assert_eq!(parsed[0].filename, "debian-12.0-amd64-netinst.iso");
+    }
+
+    #[test]
+    fn auto_fallback_error_code_and_loop_guard() {
+        assert!(is_network_fallback_error_code(Some("2")));
+        assert!(is_network_fallback_error_code(Some("6")));
+        assert!(is_network_fallback_error_code(Some("22")));
+        assert!(!is_network_fallback_error_code(Some("0")));
+        assert!(!is_network_fallback_error_code(Some("9")));
+        assert!(!is_network_fallback_error_code(None));
+
+        let unique_gid = "gid-mirror-guard-test";
+        let unique_url = "https://github.com/example/repo/releases/download/v1/guard-test.bin";
+        assert!(mark_fallback_attempted(unique_gid, unique_url));
+        // Second attempt for same GID or same URL must be rejected to prevent loops
+        assert!(!mark_fallback_attempted(unique_gid, "https://github.com/other/file.bin"));
+        assert!(!mark_fallback_attempted("gid-mirror-guard-test-2", unique_url));
     }
 }

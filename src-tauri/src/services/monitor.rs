@@ -473,6 +473,15 @@ pub async fn process_lifecycle_task(
             .remove_bt_selection(&task.gid)
             .await?;
     }
+    if event_name == events::TASK_ERROR
+        && notify
+        && super::mirror::try_auto_fallback_on_error(app, task).await
+    {
+        // Replacement download has been queued on a healthy mirror; suppress the
+        // error notification and history entry for the superseded GID.
+        return Ok(());
+    }
+
     if let Err(error) = persist_lifecycle_event(app, event_name, &payload).await {
         log::error!(
             "task_lifecycle:persist-failed gid={} error={error}",
