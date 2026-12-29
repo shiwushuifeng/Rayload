@@ -31,14 +31,15 @@ import {
 import { bytesToSize } from '@shared/utils'
 import { getErrorMessage } from '@shared/utils/errorMessage'
 import { resolveUserVisibleDownloadDir } from '@shared/utils/userVisibleDirectory'
-import { loadSettings, searchResources } from '@/composables/useAiDownloads'
-import type { Resource, Settings } from '@shared/utils/aiDownloads'
+import { loadSettings, searchResources, trustAiDomain } from '@/composables/useAiDownloads'
+import { requiresApiKey, type Resource, type Settings } from '@shared/utils/aiDownloads'
 import { usePreferenceStore } from '@/stores/preference'
 import { useTaskStore } from '@/stores/task'
 import { useWebDavStore } from '@/stores/webdav'
 import { useMirrorStore } from '@/stores/mirror'
 import { useAppMessage } from '@/composables/useAppMessage'
 import AiSettings from '@/components/preference/AiSettings.vue'
+import AiDownloadApprovalModal, { type AiApprovalItem } from '@/components/task/AiDownloadApprovalModal.vue'
 import AiTestBadge from '@/components/common/AiTestBadge.vue'
 
 const RECENT_STORAGE_KEY = 'rayload.ai-download.recent.v1'
@@ -63,15 +64,36 @@ const mirrorAvailableUrls = ref<Record<string, number>>({})
 const error = ref('')
 const results = ref<SearchResult | null>(null)
 const showSettingsDrawer = ref(false)
+const approvalItem = ref<AiApprovalItem | null>(null)
+const showApprovalModal = ref(false)
 const selectedWebDavTargetId = ref('')
 const downloadDir = ref('')
 const aiSettings = ref<Settings | null>(null)
 const recentSearches = ref<string[]>([])
 
 const enabledSourceCount = computed(() => aiSettings.value?.sources.filter((s) => s.enabled).length ?? 0)
-const isAiReady = computed(() =>
-  Boolean(aiSettings.value?.saved && aiSettings.value?.model.trim() && enabledSourceCount.value > 0),
-)
+const isAiReady = computed(() => {
+  const cfg = aiSettings.value
+  if (!cfg) return false
+  const keyOk = !requiresApiKey(cfg) || Boolean(cfg.saved)
+  const hasAnySource =
+    enabledSourceCount.value > 0 || cfg.enablePluginSources !== false || cfg.enableWebSearch !== false
+  return Boolean(keyOk && cfg.model.trim() && hasAnySource)
+})
+
+function needsApproval(item: Resource): boolean {
+  const policy = aiSettings.value?.approvalPolicy ?? 'always'
+  if (policy === 'off') return false
+  if (policy === 'external-only' && item.sourceTier === 'basic') return false
+  const trusted = aiSettings.value?.trustedDomains ?? []
+  try {
+    const host = new URL(item.url).hostname.toLowerCase()
+    if (trusted.some((d) => d.toLowerCase() === host)) return false
+  } catch {
+    // Require approval if URL cannot be parsed cleanly.
+  }
+  return true
+}
 
 const destinationOptions = computed(() => [
   { label: t('webdav.destination-local'), value: '' },
@@ -178,6 +200,9 @@ async function handleSearch(overrideQuery?: string): Promise<void> {
       error.value = t('ai.partial')
     } else if (!response.items.length) {
       error.value = t('ai.empty')
+    } else if (response.exact && response.items.length === 1 && needsApproval(response.items[0])) {
+      approvalItem.value = response.items[0]
+      showApprovalModal.value = true
     }
   } catch (err) {
     const msg = getErrorMessage(err)
@@ -187,7 +212,7 @@ async function handleSearch(overrideQuery?: string): Promise<void> {
   }
 }
 
-async function handleDownload(item: Resource, overrideUrl?: string): Promise<void> {
+async function executeDownload(item: Resource, overrideUrl?: string): Promise<void> {
   if (downloadingUrl.value) return
   downloadingUrl.value = item.url
   try {
@@ -201,13 +226,23 @@ async function handleDownload(item: Resource, overrideUrl?: string): Promise<voi
     } else {
       await taskStore.addUri({ uris: [targetUrl], outs: [], options })
     }
-    message.success(t('task.duplicate-skipped-title'))
+    showApprovalModal.value = false
+    message.success(t('ai.download-started', { name: item.name }))
     void router.push({ name: 'task', params: { status: 'progress' } })
   } catch (err) {
     message.error(getErrorMessage(err), { closable: true })
   } finally {
     downloadingUrl.value = null
   }
+}
+
+async function handleDownload(item: AiApprovalItem): Promise<void> {
+  if (needsApproval(item)) {
+    approvalItem.value = item
+    showApprovalModal.value = true
+    return
+  }
+  await executeDownload(item)
 }
 
 async function handleMirrorDownload(item: Resource): Promise<void> {
@@ -220,11 +255,31 @@ async function handleMirrorDownload(item: Resource): Promise<void> {
       return
     }
     message.info(t('mirror.switched-toast', { name: best.mirrorName, ms: best.latencyMs }))
-    await handleDownload(item, best.candidateUrl)
+    await executeDownload(item, best.candidateUrl)
   } catch (err) {
     message.error(getErrorMessage(err), { closable: true })
   } finally {
     probingMirrorUrl.value = null
+  }
+}
+
+async function handleApprovedDownload(payload: {
+  item: AiApprovalItem
+  useMirror: boolean
+  trustDomain: string | null
+}): Promise<void> {
+  if (payload.trustDomain) {
+    try {
+      await trustAiDomain(payload.trustDomain)
+      void refreshAiStatus()
+    } catch {
+      // Non-fatal; continue with download.
+    }
+  }
+  if (payload.useMirror) {
+    await handleMirrorDownload(payload.item)
+  } else {
+    await executeDownload(payload.item)
   }
 }
 </script>
@@ -335,7 +390,21 @@ async function handleMirrorDownload(item: Resource): Promise<void> {
                 <NTag size="small" round>{{ item.type }}</NTag>
                 <NTag v-if="item.version" size="small" round type="info">{{ item.version }}</NTag>
                 <NTag v-if="item.size" size="small" round>{{ bytesToSize(item.size) }}</NTag>
-                <NTag size="small" round :bordered="false">{{ t('ai.from', { source: item.source }) }}</NTag>
+                <NTag
+                  size="small"
+                  round
+                  :type="item.sourceTier === 'plugin' ? 'warning' : item.sourceTier === 'web' ? 'info' : 'default'"
+                  :bordered="false"
+                >
+                  {{
+                    item.sourceTier === 'plugin'
+                      ? t('ai.tier-plugin')
+                      : item.sourceTier === 'web'
+                        ? t('ai.tier-web')
+                        : t('ai.tier-basic')
+                  }}
+                  · {{ t('ai.from', { source: item.source }) }}
+                </NTag>
               </NSpace>
               <p v-if="item.description" class="ai-result-desc">{{ item.description }}</p>
               <div class="ai-result-local">
@@ -413,11 +482,23 @@ async function handleMirrorDownload(item: Resource): Promise<void> {
       </div>
     </div>
 
-    <NDrawer :show="showSettingsDrawer" :width="'min(460px, 92vw)'" placement="right" @update:show="onDrawerShowChange">
+    <NDrawer :show="showSettingsDrawer" :width="'min(500px, 94vw)'" placement="right" @update:show="onDrawerShowChange">
       <NDrawerContent :title="t('ai.settings')" closable>
-        <AiSettings />
+        <AiSettings :embedded="true" @saved="refreshAiStatus" />
       </NDrawerContent>
     </NDrawer>
+
+    <AiDownloadApprovalModal
+      v-model:show="showApprovalModal"
+      :item="approvalItem"
+      :destination-options="destinationOptions"
+      :selected-destination="selectedWebDavTargetId"
+      :mirror-count="approvalItem ? mirrorAvailableUrls[approvalItem.url] || 0 : 0"
+      :busy="Boolean(downloadingUrl)"
+      :probing-mirror="Boolean(probingMirrorUrl)"
+      @update:selected-destination="(v) => (selectedWebDavTargetId = v)"
+      @approve="handleApprovedDownload"
+    />
   </div>
 </template>
 

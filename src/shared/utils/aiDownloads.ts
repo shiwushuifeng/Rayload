@@ -3,40 +3,148 @@ export interface Credentials {
   saved?: boolean
   secret?: string
 }
+
+export type SourceProtocol = 'json' | 'github-release' | 'github-search' | 'mirrorz'
+
 export interface Source extends Credentials {
   id: string
   name: string
   enabled: boolean
-  protocol: 'json'
+  protocol: SourceProtocol
 }
-export type ProviderId = 'openai' | 'anthropic' | 'azure' | 'alibaba'
+
+export type ProviderId =
+  | 'openai'
+  | 'anthropic'
+  | 'gemini'
+  | 'deepseek'
+  | 'alibaba'
+  | 'openrouter'
+  | 'siliconflow'
+  | 'azure'
+  | 'ollama'
+  | 'custom'
+
 export interface ProviderPreset {
   id: ProviderId
   label: string
   url: string
   modelHint: string
+  requiresKey: boolean
+  supportsModelsEndpoint: boolean
 }
+
 export const providerPresets: readonly ProviderPreset[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    url: 'https://api.openai.com/v1',
+    modelHint: 'gpt-4o-mini',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
+  },
   {
     id: 'anthropic',
     label: 'Anthropic',
     url: 'https://api.anthropic.com/v1',
     modelHint: 'claude-sonnet-4-5',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
   },
   {
-    id: 'azure',
-    label: 'Azure OpenAI',
-    url: 'https://your-resource.openai.azure.com/openai/deployments/your-deployment',
-    modelHint: 'deployment name',
+    id: 'gemini',
+    label: 'Google Gemini (OpenAI Compatible)',
+    url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    modelHint: 'gemini-2.5-flash',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    url: 'https://api.deepseek.com/v1',
+    modelHint: 'deepseek-chat',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
   },
   {
     id: 'alibaba',
     label: 'Alibaba Cloud (DashScope)',
     url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     modelHint: 'qwen-plus',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
   },
-  { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1', modelHint: 'gpt-4o-mini' },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    url: 'https://openrouter.ai/api/v1',
+    modelHint: 'openai/gpt-4o-mini',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
+  },
+  {
+    id: 'siliconflow',
+    label: 'SiliconFlow',
+    url: 'https://api.siliconflow.cn/v1',
+    modelHint: 'Qwen/Qwen2.5-7B-Instruct',
+    requiresKey: true,
+    supportsModelsEndpoint: true,
+  },
+  {
+    id: 'azure',
+    label: 'Azure OpenAI',
+    url: 'https://your-resource.openai.azure.com/openai/deployments/your-deployment',
+    modelHint: 'deployment-name',
+    requiresKey: true,
+    supportsModelsEndpoint: false,
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama (Local)',
+    url: 'http://127.0.0.1:11434/v1',
+    modelHint: 'qwen2.5:7b',
+    requiresKey: false,
+    supportsModelsEndpoint: true,
+  },
+  {
+    id: 'custom',
+    label: 'Custom OpenAI-Compatible',
+    url: 'https://api.example.com/v1',
+    modelHint: 'model-id',
+    requiresKey: false,
+    supportsModelsEndpoint: true,
+  },
 ]
+
+export interface BasicSourceTemplate {
+  key: string
+  name: string
+  protocol: SourceProtocol
+  url: string
+}
+
+export const basicSourceTemplates: readonly BasicSourceTemplate[] = [
+  {
+    key: 'rayload',
+    name: 'Rayload · GitHub',
+    protocol: 'github-release',
+    url: 'shiwushuifeng/Rayload',
+  },
+  {
+    key: 'mirrorz',
+    name: 'MirrorZ ISO (TUNA)',
+    protocol: 'mirrorz',
+    url: 'https://mirrors.tuna.tsinghua.edu.cn/static/status/mirrorz.json',
+  },
+  {
+    key: 'github-search',
+    name: 'GitHub Releases Search',
+    protocol: 'github-search',
+    url: 'https://api.github.com/search/repositories',
+  },
+]
+
 export function normalizeProvider(value: string): ProviderId | null {
   const provider = value === 'claude' ? 'anthropic' : value
   for (const preset of providerPresets) {
@@ -44,11 +152,49 @@ export function normalizeProvider(value: string): ProviderId | null {
   }
   return null
 }
+
+export function isLocalOrLanUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim())
+    const h = u.hostname.toLowerCase()
+    return (
+      h === 'localhost' ||
+      h.endsWith('.localhost') ||
+      h.endsWith('.local') ||
+      h === '127.0.0.1' ||
+      h === '::1' ||
+      h.startsWith('192.168.') ||
+      h.startsWith('10.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    )
+  } catch {
+    return false
+  }
+}
+
+export function requiresApiKey(config: Pick<Settings, 'provider' | 'url'>): boolean {
+  if (config.provider === 'ollama') return false
+  if (config.provider === 'custom' && isLocalOrLanUrl(config.url)) return false
+  const preset = providerPresets.find((p) => p.id === config.provider)
+  return preset ? preset.requiresKey : true
+}
+
+export type ApprovalPolicy = 'always' | 'external-only' | 'off'
+
 export interface Settings extends Credentials {
   provider: ProviderId
   model: string
+  apiVersion?: string
+  timeoutSec?: number
+  requireApproval?: boolean
+  approvalPolicy?: ApprovalPolicy
+  trustedDomains?: string[]
+  enableWebSearch?: boolean
+  enablePluginSources?: boolean
+  pluginSourceFiles?: string[]
   sources: Source[]
 }
+
 export interface Resource {
   name: string
   type: string
@@ -59,22 +205,29 @@ export interface Resource {
   packageName: string
   filename: string
   source: string
+  sourceTier?: 'basic' | 'plugin' | 'web'
+  isPage?: boolean
 }
+
 interface Local {
   name: string
   version?: string
   packageName?: string
   size?: number
 }
+
 export interface Inventory {
   apps: Local[]
   files: Local[]
 }
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
+
 const clean = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const fold = (s: string) => s.normalize('NFKC').toLowerCase().trim()
+
 export function parseIntent(raw: string) {
   const data: unknown = JSON.parse(raw.trim().replace(/^```(?:json)?|```$/gi, ''))
   if (!record(data) || (data.mode !== 'exact' && data.mode !== 'describe') || !Array.isArray(data.terms))
@@ -87,6 +240,7 @@ export function parseIntent(raw: string) {
   if (!terms.length) throw Error('terms')
   return { exact: data.mode === 'exact', terms }
 }
+
 export function validDownload(value: string) {
   if (/[\s\\\p{Cc}]/u.test(value)) return false
   try {
@@ -100,69 +254,89 @@ export function validDownload(value: string) {
     return false
   }
 }
+
 export interface SourceAdapter {
-  parse(raw: string, source: Source): Resource[]
+  parse(raw: string, source: Source, platform?: 'android' | 'desktop'): Resource[]
 }
-export const adapters: Record<Source['protocol'], SourceAdapter> = {
-  json: {
-    parse(raw, source) {
-      const document: unknown = JSON.parse(raw)
-      // GitHub release metadata is also a JSON catalog. Keep asset URLs verbatim.
-      const rows: unknown =
-        record(document) && Array.isArray(document.assets)
-          ? document.assets.flatMap((asset: unknown) => {
-              if (!record(asset)) return []
-              const filename = clean(asset.name)
-              const type = filename.split('.').pop()?.toLowerCase()
-              const official = source.url === 'https://api.github.com/repos/shiwushuifeng/Rayload/releases/latest'
-              if (official && type !== 'apk') return []
-              return [
-                {
-                  name: filename,
-                  filename,
-                  type,
-                  version: document.tag_name,
-                  size: asset.size,
-                  description: clean(asset.label) || document.name,
-                  url: asset.browser_download_url,
-                  packageName:
-                    official && type === 'apk' && !/fdroid/i.test(filename) ? 'com.shiwushuifeng.rayload' : '',
-                },
-              ]
-            })
-          : document
-      if (!Array.isArray(rows)) throw Error('catalog')
-      return rows.flatMap((row: unknown) => {
-        if (!record(row)) return []
-        const name = clean(row.name),
-          type = clean(row.type),
-          url = clean(row.url)
-        if (!name || !type || !validDownload(url)) return []
-        let filename = clean(row.filename)
-        if (!filename && /^http/i.test(url)) {
-          try {
-            filename = decodeURIComponent(new URL(url).pathname.split('/').pop() || '')
-          } catch {
-            return []
-          }
-        }
-        return [
-          {
-            name,
-            type,
-            url,
-            filename,
-            description: clean(row.description),
-            packageName: clean(row.packageName),
-            version: clean(row.version),
-            size: typeof row.size === 'number' && row.size > 0 ? row.size : 0,
-            source: source.name,
-          },
-        ]
-      })
-    },
-  },
+
+function isOfficialRayloadSource(url: string): boolean {
+  const normalized = url.trim().toLowerCase()
+  return (
+    normalized === 'shiwushuifeng/rayload' ||
+    normalized === 'https://api.github.com/repos/shiwushuifeng/rayload/releases/latest'
+  )
 }
+
+function parseRows(raw: string, source: Source, platform?: 'android' | 'desktop'): Resource[] {
+  const document: unknown = JSON.parse(raw)
+  const official = isOfficialRayloadSource(source.url)
+  const rows: unknown =
+    record(document) && Array.isArray(document.assets)
+      ? document.assets.flatMap((asset: unknown) => {
+          if (!record(asset)) return []
+          const filename = clean(asset.name)
+          const type = filename.split('.').pop()?.toLowerCase() || ''
+          if (['sha256', 'sha512', 'sig', 'asc', 'txt'].includes(type)) return []
+          // Platform-aware filtering for official Rayload releases:
+          // Android prefers APKs; desktop keeps Windows/Linux packages instead of dropping them.
+          if (official && platform === 'android' && type !== 'apk') return []
+          if (official && platform === 'desktop' && type === 'apk') return []
+          return [
+            {
+              name: filename,
+              filename,
+              type,
+              version: document.tag_name,
+              size: asset.size,
+              description: clean(asset.label) || document.name,
+              url: asset.browser_download_url,
+              packageName:
+                official && type === 'apk' && !/fdroid/i.test(filename) ? 'com.shiwushuifeng.rayload' : '',
+            },
+          ]
+        })
+      : document
+  if (!Array.isArray(rows)) throw Error('catalog')
+  return rows.flatMap((row: unknown) => {
+    if (!record(row)) return []
+    const name = clean(row.name),
+      type = clean(row.type) || 'file',
+      url = clean(row.url)
+    if (!name || !validDownload(url)) return []
+    let filename = clean(row.filename)
+    if (!filename && /^http/i.test(url)) {
+      try {
+        filename = decodeURIComponent(new URL(url).pathname.split('/').pop() || '')
+      } catch {
+        return []
+      }
+    }
+    return [
+      {
+        name,
+        type,
+        url,
+        filename,
+        description: clean(row.description),
+        packageName: clean(row.packageName),
+        version: clean(row.version),
+        size: typeof row.size === 'number' && row.size > 0 ? row.size : 0,
+        source: clean(row.source) || source.name,
+        sourceTier: 'basic' as const,
+      },
+    ]
+  })
+}
+
+const sharedAdapter: SourceAdapter = { parse: parseRows }
+
+export const adapters: Record<SourceProtocol, SourceAdapter> = {
+  json: sharedAdapter,
+  'github-release': sharedAdapter,
+  'github-search': sharedAdapter,
+  mirrorz: sharedAdapter,
+}
+
 export function matchLocal(item: Resource, inventory: Inventory) {
   const app = item.packageName
     ? inventory.apps.find((a) => a.packageName === item.packageName)
@@ -176,6 +350,7 @@ export function matchLocal(item: Resource, inventory: Inventory) {
     )
   )
 }
+
 export function mergeResults(groups: Resource[][], intent: ReturnType<typeof parseIntent>) {
   const seen = new Set<string>()
   return groups
@@ -183,7 +358,7 @@ export function mergeResults(groups: Resource[][], intent: ReturnType<typeof par
       group
         .map((item) => {
           const names = [item.name, item.packageName, item.filename].map(fold)
-          const text = fold([item.type, item.description, ...names].join(' '))
+          const text = fold([item.type, item.description, item.source, ...names].join(' '))
           const score = intent.terms.reduce(
             (n, q) =>
               n +
@@ -191,8 +366,10 @@ export function mergeResults(groups: Resource[][], intent: ReturnType<typeof par
                 ? 100
                 : intent.exact
                   ? names.some((s) => s.includes(q))
-                    ? 1
-                    : 0
+                    ? 10
+                    : text.includes(q)
+                      ? 1
+                      : 0
                   : text.includes(q)
                     ? 1
                     : 0),

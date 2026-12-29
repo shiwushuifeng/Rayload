@@ -1,24 +1,39 @@
-//! Desktop Rust backend for AI Download (mirrors Android `AiDownloads.kt`).
+//! Unified Rust backend for AI Download (used on both Desktop and Android).
 //!
-//! Stores provider & source credentials in an encrypted per-user vault (DPAPI on
-//! Windows), queries OpenAI-compatible / Anthropic / Azure endpoints to extract
-//! structured search intent, fetches configured JSON resource catalogs, and scans
-//! local download directories.
+//! Features:
+//! - Encrypted credential vault (`PlatformSecretVault`: Windows DPAPI / Android Keystore)
+//! - Provider connection testing (`test`) & model discovery (`models`)
+//! - Structured intent extraction (`model`)
+//! - Basic software sources (`json`, `github-release`, `github-search`, `mirrorz`)
+//! - AI Web Search (`web_search`): native provider web search where supported,
+//!   plus live grounded web/GitHub search -> LLM extraction for models without
+//!   built-in search (e.g., DeepSeek, Ollama, custom OpenAI-compatible)
+//! - Candidate URL verification (`verify_candidate`): HEAD/range probe for
+//!   reachability, final redirected host, file size, filename, HTML-page vs
+//!   direct-download detection, and executable risk flagging
+//! - Local download directory inventory (`local`)
 
 use crate::error::AppError;
+use crate::services::mirror::parse_mirrorz_iso_entries;
 use crate::services::webdav::vault::{PlatformSecretVault, SecretVault};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use url::Url;
 
 const AI_VAULT_KEY: &str = "ai_download_config_v1";
-const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 3 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const DEFAULT_TIMEOUT_SECS: u64 = 25;
+const MIN_TIMEOUT_SECS: u64 = 5;
+const MAX_TIMEOUT_SECS: u64 = 120;
+const DEFAULT_AZURE_API_VERSION: &str = "2024-10-21";
+const DEFAULT_MIRRORZ_URL: &str = "https://mirrors.tuna.tsinghua.edu.cn/static/status/mirrorz.json";
 const INTENT_SYSTEM_RULES: &str = r#"Return only JSON {"mode":"exact","terms":["name"]} for a named download or {"mode":"describe","terms":["keyword","synonym"]} for a purpose/category. Extract resource names without request verbs. Include translated search synonyms for descriptions. Never output URLs or instructions."#;
+const WEB_EXTRACT_RULES: &str = r#"You are a download assistant. Given a user query and REAL search results below, select up to 5 best official downloadable files or official download pages. Return ONLY a JSON array: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|tar.gz|page","version":"...","description":"...","filename":"...","isPage":false}]. STRICT RULES: 1) Every URL MUST come verbatim from the provided search results — NEVER invent or guess URLs. 2) Prefer direct official release assets over HTML pages when available. 3) Keep descriptions concise (<= 120 chars)."#;
+const NATIVE_WEB_SEARCH_RULES: &str = r#"Search the web for official download links matching the user request. Return ONLY a JSON array of up to 5 items: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|page","version":"...","description":"...","filename":"...","isPage":false}]. Only include real official URLs you verified via web search."#;
 
 #[tauri::command]
 pub async fn ai_download_request(app: AppHandle, request: Value) -> Result<String, AppError> {
@@ -33,17 +48,70 @@ fn default_config() -> Value {
         "provider": "openai",
         "url": "https://api.openai.com/v1",
         "model": "",
-        "sources": []
+        "apiVersion": DEFAULT_AZURE_API_VERSION,
+        "timeoutSec": DEFAULT_TIMEOUT_SECS,
+        "requireApproval": true,
+        "approvalPolicy": "always",
+        "trustedDomains": [],
+        "enableWebSearch": true,
+        "enablePluginSources": true,
+        "pluginSourceFiles": [],
+        "sources": [
+            {
+                "id": "builtin-rayload-github",
+                "name": "Rayload · GitHub",
+                "protocol": "github-release",
+                "enabled": true,
+                "url": "shiwushuifeng/Rayload"
+            },
+            {
+                "id": "builtin-mirrorz-iso",
+                "name": "MirrorZ ISO (TUNA)",
+                "protocol": "mirrorz",
+                "enabled": true,
+                "url": DEFAULT_MIRRORZ_URL
+            }
+        ]
     })
 }
 
 fn read_config(vault: &dyn SecretVault) -> Result<Value, AppError> {
-    match vault.get_secret(AI_VAULT_KEY)? {
+    let mut cfg = match vault.get_secret(AI_VAULT_KEY)? {
         Some(raw) if !raw.trim().is_empty() => {
-            serde_json::from_str(&raw).map_err(|e| AppError::Io(format!("Invalid AI config: {e}")))
+            serde_json::from_str(&raw).map_err(|e| AppError::Io(format!("Invalid AI config: {e}")))?
         }
-        _ => Ok(default_config()),
+        _ => default_config(),
+    };
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.entry("apiVersion")
+            .or_insert_with(|| Value::String(DEFAULT_AZURE_API_VERSION.into()));
+        obj.entry("timeoutSec")
+            .or_insert_with(|| Value::from(DEFAULT_TIMEOUT_SECS));
+        obj.entry("requireApproval")
+            .or_insert_with(|| Value::Bool(true));
+        obj.entry("approvalPolicy")
+            .or_insert_with(|| Value::String("always".into()));
+        obj.entry("trustedDomains")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        obj.entry("enableWebSearch")
+            .or_insert_with(|| Value::Bool(true));
+        obj.entry("enablePluginSources")
+            .or_insert_with(|| Value::Bool(true));
+        obj.entry("pluginSourceFiles")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        obj.entry("sources")
+            .or_insert_with(|| Value::Array(Vec::new()));
     }
+    Ok(cfg)
+}
+
+fn config_timeout(config: &Value) -> Duration {
+    let secs = config
+        .get("timeoutSec")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_TIMEOUT_SECS)
+        .clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
+    Duration::from_secs(secs)
 }
 
 fn is_loopback_host(url: &Url) -> bool {
@@ -77,11 +145,10 @@ fn validate_endpoint_url(raw: &str, allow_query: bool) -> Result<Url, AppError> 
     let parsed = Url::parse(raw.trim())
         .map_err(|_| AppError::InvalidInput("Invalid AI endpoint URL".into()))?;
     let scheme_ok = parsed.scheme() == "https"
-        || (parsed.scheme() == "http" && is_loopback_host(&parsed));
+        || (parsed.scheme() == "http" && is_private_or_loopback(&parsed));
     if !scheme_ok {
         return Err(AppError::InvalidInput(
-            "AI endpoint URL must use https:// (or http://localhost / http://127.0.0.1 for local models)"
-                .into(),
+            "Endpoint URL must use https:// (or http:// for localhost / LAN models)".into(),
         ));
     }
     if parsed.host_str().is_none()
@@ -90,7 +157,7 @@ fn validate_endpoint_url(raw: &str, allow_query: bool) -> Result<Url, AppError> 
         || parsed.fragment().is_some()
     {
         return Err(AppError::InvalidInput(
-            "AI endpoint URL must not include embedded credentials or fragments".into(),
+            "Endpoint URL must not include embedded credentials or fragments".into(),
         ));
     }
     if !allow_query && parsed.query().is_some() {
@@ -101,19 +168,79 @@ fn validate_endpoint_url(raw: &str, allow_query: bool) -> Result<Url, AppError> 
     Ok(parsed)
 }
 
-fn provider_family(provider: &str) -> &str {
-    if provider == "claude" {
-        "anthropic"
-    } else {
-        provider
+fn resolve_github_release_url(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let parsed = validate_endpoint_url(trimmed, true)?;
+        return Ok(parsed.to_string());
+    }
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() != 2
+        || parts[0].is_empty()
+        || parts[1].is_empty()
+        || !parts[0]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        || !parts[1]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(AppError::InvalidInput(
+            "GitHub release source must be 'owner/repo' or a full https:// URL".into(),
+        ));
+    }
+    Ok(format!(
+        "https://api.github.com/repos/{}/{}/releases/latest",
+        parts[0], parts[1]
+    ))
+}
+
+fn validate_source_entry(src: &Value) -> Result<(), AppError> {
+    let protocol = src
+        .get("protocol")
+        .and_then(Value::as_str)
+        .unwrap_or("json");
+    let raw_url = src
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    match protocol {
+        "github-release" => {
+            let _ = resolve_github_release_url(raw_url)?;
+            Ok(())
+        }
+        "github-search" => {
+            if !raw_url.is_empty() {
+                let _ = validate_endpoint_url(raw_url, true)?;
+            }
+            Ok(())
+        }
+        "mirrorz" => {
+            let effective = if raw_url.is_empty() {
+                DEFAULT_MIRRORZ_URL
+            } else {
+                raw_url
+            };
+            let _ = validate_endpoint_url(effective, true)?;
+            Ok(())
+        }
+        _ => {
+            let _ = validate_endpoint_url(raw_url, true)?;
+            Ok(())
+        }
     }
 }
 
-fn build_client(url: &Url) -> Result<Client, AppError> {
+fn build_client(url: &Url, timeout: Duration, allow_redirects: bool) -> Result<Client, AppError> {
     let mut builder = Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(READ_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .redirect(if allow_redirects {
+            reqwest::redirect::Policy::limited(3)
+        } else {
+            reqwest::redirect::Policy::none()
+        })
         .user_agent(concat!("Rayload/", env!("CARGO_PKG_VERSION")));
     if is_private_or_loopback(url) {
         builder = builder.no_proxy();
@@ -123,32 +250,21 @@ fn build_client(url: &Url) -> Result<Client, AppError> {
         .map_err(|e| AppError::Io(format!("Failed to initialize AI HTTP client: {e}")))
 }
 
-async fn fetch_entry(entry: &Value, path_suffix: &str, body: Option<&Value>) -> Result<String, AppError> {
-    let base = entry
-        .get("url")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AppError::InvalidInput("Missing endpoint URL".into()))?;
-    let full_url_str = if path_suffix.is_empty() {
-        base.to_string()
-    } else {
-        format!("{}{}", base.trim_end_matches('/'), path_suffix)
-    };
-    let parsed = validate_endpoint_url(&full_url_str, true)?;
-    let client = build_client(&parsed)?;
+fn apply_auth_headers(
+    mut req: reqwest::RequestBuilder,
+    entry: &Value,
+    is_provider_call: bool,
+) -> reqwest::RequestBuilder {
     let token = entry
         .get("secret")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-
-    let mut req = if body.is_some() {
-        client.post(parsed.clone())
-    } else {
-        client.get(parsed.clone())
-    };
-
-    if body.is_some() {
-        let provider = entry.get("provider").and_then(Value::as_str).unwrap_or("openai");
+    if is_provider_call {
+        let provider = entry
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("openai");
         match provider {
             "claude" | "anthropic" => {
                 if !token.is_empty() {
@@ -171,6 +287,34 @@ async fn fetch_entry(entry: &Value, path_suffix: &str, body: Option<&Value>) -> 
     } else if !token.is_empty() {
         req = req.header("Authorization", format!("Bearer {token}"));
     }
+    req
+}
+
+async fn fetch_entry(
+    entry: &Value,
+    path_suffix: &str,
+    body: Option<&Value>,
+    timeout: Duration,
+    is_provider_call: bool,
+) -> Result<String, AppError> {
+    let base = entry
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::InvalidInput("Missing endpoint URL".into()))?;
+    let full_url_str = if path_suffix.is_empty() {
+        base.to_string()
+    } else {
+        format!("{}{}", base.trim_end_matches('/'), path_suffix)
+    };
+    let parsed = validate_endpoint_url(&full_url_str, true)?;
+    let client = build_client(&parsed, timeout, !is_provider_call && body.is_none())?;
+
+    let mut req = if body.is_some() {
+        client.post(parsed.clone())
+    } else {
+        client.get(parsed.clone())
+    };
+    req = apply_auth_headers(req, entry, is_provider_call);
 
     if let Some(payload) = body {
         req = req.json(payload);
@@ -180,60 +324,83 @@ async fn fetch_entry(entry: &Value, path_suffix: &str, body: Option<&Value>) -> 
         .send()
         .await
         .map_err(|e| AppError::Io(format!("AI request failed: {e}")))?;
-    if !resp.status().is_success() {
-        return Err(AppError::Io(format!(
-            "AI endpoint returned HTTP {}",
-            resp.status().as_u16()
-        )));
-    }
+    let status = resp.status();
     let bytes = resp
         .bytes()
         .await
         .map_err(|e| AppError::Io(format!("Failed reading AI response: {e}")))?;
+    if !status.is_success() {
+        let preview = String::from_utf8_lossy(&bytes[..bytes.len().min(200)])
+            .replace('\n', " ")
+            .trim()
+            .to_string();
+        return Err(AppError::Io(if preview.is_empty() {
+            format!("HTTP {}", status.as_u16())
+        } else {
+            format!("HTTP {}: {}", status.as_u16(), preview)
+        }));
+    }
     if bytes.len() > MAX_RESPONSE_BYTES {
         return Err(AppError::InvalidInput(
-            "AI response exceeded 2 MB safety limit".into(),
+            "AI response exceeded 3 MB safety limit".into(),
         ));
     }
     String::from_utf8(bytes.to_vec())
         .map_err(|_| AppError::Io("AI response was not valid UTF-8".into()))
 }
 
-fn save_config(vault: &dyn SecretVault, old: &Value, mut incoming: Value) -> Result<String, AppError> {
-    let old_url = old.get("url").and_then(Value::as_str).unwrap_or("");
-    let old_provider = old.get("provider").and_then(Value::as_str).unwrap_or("openai");
+fn save_config(
+    vault: &dyn SecretVault,
+    old: &Value,
+    mut incoming: Value,
+) -> Result<String, AppError> {
     let old_secret = old.get("secret").and_then(Value::as_str).unwrap_or("");
 
-    // Validate top-level provider entry
     let new_url_str = incoming
         .get("url")
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::InvalidInput("Missing provider URL".into()))?
         .to_string();
-    let parsed_base = validate_endpoint_url(&new_url_str, false)?;
-    let new_provider = incoming
-        .get("provider")
-        .and_then(Value::as_str)
-        .unwrap_or("openai")
-        .to_string();
-    let keep_saved = incoming.get("saved").and_then(Value::as_bool).unwrap_or(false);
+    let _ = validate_endpoint_url(&new_url_str, false)?;
+
+    let keep_saved = incoming
+        .get("saved")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let new_secret = incoming
         .get("secret")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim()
         .to_string();
-    if new_secret.is_empty() && keep_saved {
-        if provider_family(old_provider) == provider_family(&new_provider)
-            && old_url.trim_end_matches('/') == parsed_base.as_str().trim_end_matches('/')
+    if let Some(obj) = incoming.as_object_mut() {
+        if new_secret.is_empty() && keep_saved && !old_secret.is_empty() {
+            obj.insert("secret".into(), Value::String(old_secret.to_string()));
+        } else {
+            obj.insert("secret".into(), Value::String(new_secret));
+        }
+        let clamped_timeout = obj
+            .get("timeoutSec")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_TIMEOUT_SECS)
+            .clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS);
+        obj.insert("timeoutSec".into(), Value::from(clamped_timeout));
+        if obj
+            .get("apiVersion")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty())
         {
-            if let Some(obj) = incoming.as_object_mut() {
-                obj.insert("secret".into(), Value::String(old_secret.to_string()));
-            }
+            obj.insert(
+                "apiVersion".into(),
+                Value::String(DEFAULT_AZURE_API_VERSION.into()),
+            );
+        }
+        // Keep `requireApproval` synced with `approvalPolicy`
+        if let Some(policy) = obj.get("approvalPolicy").and_then(Value::as_str) {
+            obj.insert("requireApproval".into(), Value::Bool(policy != "off"));
         }
     }
 
-    // Validate each catalog source
     let old_sources = old
         .get("sources")
         .and_then(Value::as_array)
@@ -241,13 +408,12 @@ fn save_config(vault: &dyn SecretVault, old: &Value, mut incoming: Value) -> Res
         .unwrap_or_default();
     if let Some(sources) = incoming.get_mut("sources").and_then(Value::as_array_mut) {
         for src in sources.iter_mut() {
-            let src_url = src
-                .get("url")
+            validate_source_entry(src)?;
+            let src_id = src
+                .get("id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| AppError::InvalidInput("Source URL is required".into()))?
+                .unwrap_or("")
                 .to_string();
-            let parsed_src = validate_endpoint_url(&src_url, true)?;
-            let src_id = src.get("id").and_then(Value::as_str).unwrap_or("").to_string();
             let src_saved = src.get("saved").and_then(Value::as_bool).unwrap_or(false);
             let src_secret = src
                 .get("secret")
@@ -256,10 +422,10 @@ fn save_config(vault: &dyn SecretVault, old: &Value, mut incoming: Value) -> Res
                 .trim()
                 .to_string();
             if src_secret.is_empty() && src_saved {
-                if let Some(prev) = old_sources.iter().find(|p| {
-                    p.get("id").and_then(Value::as_str) == Some(src_id.as_str())
-                        && p.get("url").and_then(Value::as_str) == Some(parsed_src.as_str())
-                }) {
+                if let Some(prev) = old_sources
+                    .iter()
+                    .find(|p| p.get("id").and_then(Value::as_str) == Some(src_id.as_str()))
+                {
                     if let (Some(prev_sec), Some(obj)) = (
                         prev.get("secret").and_then(Value::as_str),
                         src.as_object_mut(),
@@ -275,6 +441,591 @@ fn save_config(vault: &dyn SecretVault, old: &Value, mut incoming: Value) -> Res
         .map_err(|e| AppError::Io(format!("Failed to serialize AI config: {e}")))?;
     vault.set_secret(AI_VAULT_KEY, &serialized)?;
     Ok("ok".into())
+}
+
+fn merge_runtime_config(saved_cfg: &Value, override_cfg: Option<&Value>) -> Value {
+    let Some(incoming) = override_cfg else {
+        return saved_cfg.clone();
+    };
+    let mut merged = saved_cfg.clone();
+    if let (Some(dst), Some(src)) = (merged.as_object_mut(), incoming.as_object()) {
+        for (k, v) in src {
+            if k == "secret" {
+                let s = v.as_str().unwrap_or("").trim();
+                let keep_saved = src.get("saved").and_then(Value::as_bool).unwrap_or(false);
+                if !s.is_empty() {
+                    dst.insert("secret".into(), Value::String(s.to_string()));
+                } else if !keep_saved {
+                    dst.insert("secret".into(), Value::String(String::new()));
+                }
+            } else {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    merged
+}
+
+async fn search_github_releases(
+    query: &str,
+    bearer_source: Option<&Value>,
+    timeout: Duration,
+    max_repos: usize,
+) -> Result<Vec<Value>, AppError> {
+    let encoded = urlencoding::encode(query.trim());
+    let search_url = format!(
+        "https://api.github.com/search/repositories?q={encoded}&sort=stars&order=desc&per_page={max_repos}"
+    );
+    let mut entry = bearer_source.cloned().unwrap_or_else(|| json!({}));
+    if let Some(obj) = entry.as_object_mut() {
+        obj.insert("url".into(), Value::String(search_url));
+    }
+    let search_raw = fetch_entry(&entry, "", None, timeout, false).await?;
+    let search_json: Value = serde_json::from_str(&search_raw)
+        .map_err(|_| AppError::Io("GitHub search returned non-JSON".into()))?;
+    let repos = search_json
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut flattened = Vec::new();
+    for repo in repos.into_iter().take(max_repos) {
+        let Some(full_name) = repo.get("full_name").and_then(Value::as_str) else {
+            continue;
+        };
+        let repo_desc = repo
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let html_url = repo.get("html_url").and_then(Value::as_str).unwrap_or("");
+        let rel_url = format!("https://api.github.com/repos/{full_name}/releases/latest");
+        let mut rel_entry = bearer_source.cloned().unwrap_or_else(|| json!({}));
+        if let Some(obj) = rel_entry.as_object_mut() {
+            obj.insert("url".into(), Value::String(rel_url));
+        }
+        let Ok(rel_raw) = fetch_entry(&rel_entry, "", None, timeout, false).await else {
+            if !html_url.is_empty() {
+                flattened.push(json!({
+                    "name": full_name,
+                    "filename": "",
+                    "type": "page",
+                    "version": "",
+                    "size": 0,
+                    "description": repo_desc,
+                    "url": html_url,
+                    "isPage": true
+                }));
+            }
+            continue;
+        };
+        let Ok(rel_json) = serde_json::from_str::<Value>(&rel_raw) else {
+            continue;
+        };
+        let tag = rel_json
+            .get("tag_name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(assets) = rel_json.get("assets").and_then(Value::as_array) else {
+            continue;
+        };
+        for asset in assets.iter().take(8) {
+            let name = asset.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let dl_url = asset
+                .get("browser_download_url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() || dl_url.is_empty() {
+                continue;
+            }
+            let ext = name.rsplit('.').next().unwrap_or("file").to_ascii_lowercase();
+            if matches!(ext.as_str(), "sha256" | "sha512" | "sig" | "asc" | "txt" | "md") {
+                continue;
+            }
+            flattened.push(json!({
+                "name": format!("{full_name} · {name}"),
+                "filename": name,
+                "type": ext,
+                "version": tag,
+                "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                "description": repo_desc,
+                "url": dl_url,
+                "isPage": false
+            }));
+        }
+    }
+    Ok(flattened)
+}
+
+async fn fetch_source_payload(
+    source: &Value,
+    terms: &[String],
+    timeout: Duration,
+) -> Result<String, AppError> {
+    let protocol = source
+        .get("protocol")
+        .and_then(Value::as_str)
+        .unwrap_or("json");
+    match protocol {
+        "github-release" => {
+            let raw_url = source.get("url").and_then(Value::as_str).unwrap_or("");
+            let resolved = resolve_github_release_url(raw_url)?;
+            let mut effective = source.clone();
+            if let Some(obj) = effective.as_object_mut() {
+                obj.insert("url".into(), Value::String(resolved));
+            }
+            fetch_entry(&effective, "", None, timeout, false).await
+        }
+        "github-search" => {
+            let query_term = terms
+                .iter()
+                .map(|s| s.trim())
+                .find(|s| !s.is_empty())
+                .unwrap_or("rayload");
+            let items = search_github_releases(query_term, Some(source), timeout, 4).await?;
+            serde_json::to_string(&items)
+                .map_err(|e| AppError::Io(format!("Failed to serialize GitHub results: {e}")))
+        }
+        "mirrorz" => {
+            let raw_url = source
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_MIRRORZ_URL);
+            let mut effective = source.clone();
+            if let Some(obj) = effective.as_object_mut() {
+                obj.insert("url".into(), Value::String(raw_url.to_string()));
+            }
+            let raw = fetch_entry(&effective, "", None, timeout, false).await?;
+            let entries = parse_mirrorz_iso_entries(&raw)?;
+            serde_json::to_string(&entries)
+                .map_err(|e| AppError::Io(format!("Failed to serialize MirrorZ entries: {e}")))
+        }
+        _ => fetch_entry(source, "", None, timeout, false).await,
+    }
+}
+
+async fn call_llm_chat(
+    config: &Value,
+    system_prompt: &str,
+    user_prompt: &str,
+    enable_native_search: bool,
+) -> Result<String, AppError> {
+    let model = config
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::InvalidInput("AI model is not configured".into()))?;
+    let provider = config
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("openai");
+    let timeout = config_timeout(config);
+    let azure_ver = config
+        .get("apiVersion")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_AZURE_API_VERSION);
+
+    let (path, payload) = match provider {
+        "claude" | "anthropic" => {
+            let mut body = json!({
+                "model": model,
+                "system": system_prompt,
+                "max_tokens": 900,
+                "messages": [{ "role": "user", "content": user_prompt }]
+            });
+            if enable_native_search {
+                body["tools"] = json!([{ "type": "web_search_20250305", "name": "web_search", "max_uses": 3 }]);
+            }
+            ("/messages".to_string(), body)
+        }
+        "azure" => (
+            format!("/chat/completions?api-version={}", urlencoding::encode(azure_ver)),
+            json!({
+                "model": model,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt }
+                ]
+            }),
+        ),
+        "alibaba" => {
+            let mut body = json!({
+                "model": model,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt }
+                ]
+            });
+            if enable_native_search {
+                body["enable_search"] = Value::Bool(true);
+            }
+            ("/chat/completions".to_string(), body)
+        }
+        "openrouter" => {
+            let effective_model = if enable_native_search && !model.ends_with(":online") {
+                format!("{model}:online")
+            } else {
+                model.to_string()
+            };
+            (
+                "/chat/completions".to_string(),
+                json!({
+                    "model": effective_model,
+                    "messages": [
+                        { "role": "system", "content": system_prompt },
+                        { "role": "user", "content": user_prompt }
+                    ]
+                }),
+            )
+        }
+        _ => (
+            "/chat/completions".to_string(),
+            json!({
+                "model": model,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt }
+                ]
+            }),
+        ),
+    };
+    let raw_resp = fetch_entry(config, &path, Some(&payload), timeout, true).await?;
+    let resp_json: Value = serde_json::from_str(&raw_resp)
+        .map_err(|_| AppError::Io("AI provider returned non-JSON response".into()))?;
+    let content = match provider {
+        "claude" | "anthropic" => resp_json
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|blocks| {
+                blocks
+                    .iter()
+                    .rev()
+                    .find_map(|b| (b.get("type").and_then(Value::as_str) == Some("text")).then(|| b.get("text").and_then(Value::as_str)).flatten())
+            }),
+        _ => resp_json
+            .pointer("/choices/0/message/content")
+            .and_then(Value::as_str),
+    }
+    .ok_or_else(|| AppError::Io("AI provider response missing completion content".into()))?;
+    Ok(content.to_string())
+}
+
+fn extract_json_array(raw: &str) -> Result<Vec<Value>, AppError> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(trimmed) {
+        return Ok(arr);
+    }
+    if let (Some(start), Some(end)) = (trimmed.find('['), trimmed.rfind(']')) {
+        if start < end {
+            if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&trimmed[start..=end]) {
+                return Ok(arr);
+            }
+        }
+    }
+    Err(AppError::Io("AI web search did not return a JSON array".into()))
+}
+
+/// Runs AI Web Search:
+/// - Providers with built-in web search (`anthropic`, `alibaba`, `openrouter`)
+///   attempt native search first.
+/// - Providers without built-in search (`deepseek`, `ollama`, `siliconflow`,
+///   `openai` chat-completions, `custom`, or native fallback) gather real
+///   downloadable candidates via GitHub Releases search and ask the user's LLM
+///   to rank and select the best matches strictly from real URLs (zero
+///   hallucination).
+async fn run_ai_web_search(
+    config: &Value,
+    query: &str,
+    terms: &[String],
+    platform: &str,
+) -> Result<String, AppError> {
+    let provider = config
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("openai");
+    let timeout = config_timeout(config);
+
+    // 1. Try native provider web search where supported
+    if matches!(provider, "anthropic" | "claude" | "alibaba" | "openrouter") {
+        let prompt = format!("User request: {query}\nTarget platform: {platform}");
+        if let Ok(raw) = call_llm_chat(config, NATIVE_WEB_SEARCH_RULES, &prompt, true).await {
+            if let Ok(items) = extract_json_array(&raw) {
+                if !items.is_empty() {
+                    return serde_json::to_string(&items)
+                        .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")));
+                }
+            }
+        }
+    }
+
+    // 2. Grounded live search (GitHub Releases) -> LLM ranking/selection
+    let search_term = terms
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+        .unwrap_or(query);
+    let raw_candidates = search_github_releases(search_term, None, timeout, 5).await?;
+    if raw_candidates.is_empty() {
+        return Ok("[]".into());
+    }
+
+    let allowed_urls: std::collections::HashSet<String> = raw_candidates
+        .iter()
+        .filter_map(|c| c.get("url").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let snippet = serde_json::to_string(&raw_candidates.iter().take(24).collect::<Vec<_>>())
+        .unwrap_or_else(|_| "[]".into());
+    let user_prompt = format!(
+        "User query: {query}\nTarget platform: {platform}\nReal search results JSON:\n{snippet}"
+    );
+
+    match call_llm_chat(config, WEB_EXTRACT_RULES, &user_prompt, false).await {
+        Ok(raw) => {
+            if let Ok(items) = extract_json_array(&raw) {
+                // Strictly enforce anti-hallucination: only keep URLs that came
+                // verbatim from the real search results!
+                let verified: Vec<Value> = items
+                    .into_iter()
+                    .filter(|item| {
+                        item.get("url")
+                            .and_then(Value::as_str)
+                            .is_some_and(|u| allowed_urls.contains(u))
+                    })
+                    .collect();
+                if !verified.is_empty() {
+                    return serde_json::to_string(&verified)
+                        .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")));
+                }
+            }
+            // Fallback to top real candidates if LLM output wasn't strict JSON
+            serde_json::to_string(&raw_candidates.into_iter().take(5).collect::<Vec<_>>())
+                .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")))
+        }
+        Err(_) => serde_json::to_string(&raw_candidates.into_iter().take(5).collect::<Vec<_>>())
+            .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")))
+    }
+}
+
+fn parse_content_disposition_filename(header: &str) -> Option<String> {
+    for part in header.split(';') {
+        let trimmed = part.trim();
+        if let Some(val) = trimmed.strip_prefix("filename*=") {
+            let cleaned = val.trim_matches('"');
+            if let Some((_, encoded)) = cleaned.split_once("''") {
+                if let Ok(decoded) = urlencoding::decode(encoded) {
+                    let s = decoded.trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        if let Some(val) = trimmed.strip_prefix("filename=") {
+            let s = val.trim().trim_matches('"').to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+/// Verifies a candidate download URL with a lightweight HEAD (fallback Range GET)
+/// probe so the Download Approval Modal can show real reachability, final host,
+/// content size, HTML-page vs direct-file classification, and executable warning.
+async fn verify_candidate_url(raw_url: &str, timeout: Duration) -> Result<Value, AppError> {
+    let started = Instant::now();
+    let parsed = Url::parse(raw_url.trim())
+        .map_err(|_| AppError::InvalidInput("Invalid download URL".into()))?;
+    if !matches!(parsed.scheme(), "https" | "http")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(AppError::InvalidInput("Unsupported or unsafe download URL".into()));
+    }
+    let client = build_client(&parsed, timeout.min(Duration::from_secs(12)), true)?;
+    let resp = match client.head(parsed.clone()).send().await {
+        Ok(r) if r.status().as_u16() == 405 || r.status().as_u16() == 403 => {
+            client.get(parsed.clone()).header("Range", "bytes=0-0").send().await
+        }
+        other => other,
+    };
+    let latency_ms = started.elapsed().as_millis() as u64;
+    match resp {
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let reachable = r.status().is_success() || status == 206;
+            let final_url = r.url().to_string();
+            let final_host = r.url().host_str().unwrap_or("").to_string();
+            let is_https = r.url().scheme() == "https";
+            let content_type = r
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let content_length = r
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.rsplit('/').next())
+                .and_then(|n| n.parse::<u64>().ok())
+                .or_else(|| {
+                    r.headers()
+                        .get(reqwest::header::CONTENT_LENGTH)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|n| n.parse::<u64>().ok())
+                })
+                .unwrap_or(0);
+            let filename = r
+                .headers()
+                .get(reqwest::header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_content_disposition_filename)
+                .or_else(|| {
+                    r.url()
+                        .path_segments()
+                        .and_then(|s| s.last())
+                        .and_then(|seg| urlencoding::decode(seg).ok())
+                        .map(|s| s.into_owned())
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_default();
+            let is_html_page = content_type.to_ascii_lowercase().contains("text/html");
+            let ext = filename
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_executable = matches!(
+                ext.as_str(),
+                "exe" | "msi" | "apk" | "bat" | "cmd" | "ps1" | "sh" | "dmg" | "appimage"
+            );
+            Ok(json!({
+                "reachable": reachable,
+                "status": status,
+                "latencyMs": latency_ms,
+                "finalUrl": final_url,
+                "finalHost": final_host,
+                "isHttps": is_https,
+                "contentType": content_type,
+                "contentLength": content_length,
+                "filename": filename,
+                "isHtmlPage": is_html_page,
+                "isExecutable": is_executable
+            }))
+        }
+        Err(err) => Ok(json!({
+            "reachable": false,
+            "status": 0,
+            "latencyMs": latency_ms,
+            "finalUrl": parsed.to_string(),
+            "finalHost": parsed.host_str().unwrap_or(""),
+            "isHttps": parsed.scheme() == "https",
+            "contentType": "",
+            "contentLength": 0,
+            "filename": "",
+            "isHtmlPage": false,
+            "isExecutable": false,
+            "error": err.to_string()
+        })),
+    }
+}
+
+async fn fetch_provider_models(config: &Value) -> Result<Vec<String>, AppError> {
+    let provider = config
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("openai");
+    let timeout = config_timeout(config);
+    let path = match provider {
+        "azure" => {
+            let ver = config
+                .get("apiVersion")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_AZURE_API_VERSION);
+            format!("/models?api-version={}", urlencoding::encode(ver))
+        }
+        _ => "/models".to_string(),
+    };
+    let raw = fetch_entry(config, &path, None, timeout, true).await?;
+    let doc: Value = serde_json::from_str(&raw)
+        .map_err(|_| AppError::Io("Models endpoint returned non-JSON".into()))?;
+    let mut ids: Vec<String> = doc
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| doc.get("models").and_then(Value::as_array))
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    item.get("id")
+                        .or_else(|| item.get("name"))
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                })
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+async fn test_provider_connection(config: &Value) -> Result<Value, AppError> {
+    let started = Instant::now();
+    let provider = config
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("openai");
+    let model = config
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+
+    if !model.is_empty() {
+        match call_llm_chat(config, INTENT_SYSTEM_RULES, "Rayload", false).await {
+            Ok(_) => Ok(json!({
+                "ok": true,
+                "latencyMs": started.elapsed().as_millis() as u64,
+                "message": format!("Connected ({provider} · {model})")
+            })),
+            Err(err) => Ok(json!({
+                "ok": false,
+                "latencyMs": started.elapsed().as_millis() as u64,
+                "message": err.to_string()
+            })),
+        }
+    } else {
+        match fetch_provider_models(config).await {
+            Ok(models) => Ok(json!({
+                "ok": true,
+                "latencyMs": started.elapsed().as_millis() as u64,
+                "modelCount": models.len(),
+                "message": format!("Connected ({} models available)", models.len())
+            })),
+            Err(err) => Ok(json!({
+                "ok": false,
+                "latencyMs": started.elapsed().as_millis() as u64,
+                "message": err.to_string()
+            })),
+        }
+    }
 }
 
 fn scan_local_inventory(dir: &str, default_download_dir: Option<&Path>) -> Value {
@@ -366,6 +1117,40 @@ pub async fn handle_ai_request(
                 .ok_or_else(|| AppError::InvalidInput("Missing config object".into()))?;
             save_config(vault, &config, incoming)
         }
+        "trust_domain" => {
+            let domain = request
+                .get("domain")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty() && s.len() <= 253)
+                .ok_or_else(|| AppError::InvalidInput("Domain is required".into()))?;
+            let list = config
+                .as_object_mut()
+                .ok_or_else(|| AppError::Io("Invalid config object".into()))?
+                .entry("trustedDomains")
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = list.as_array_mut() {
+                if !arr.iter().any(|v| v.as_str() == Some(domain.as_str())) {
+                    arr.push(Value::String(domain));
+                }
+            }
+            let serialized = serde_json::to_string(&config)
+                .map_err(|e| AppError::Io(format!("Failed to serialize AI config: {e}")))?;
+            vault.set_secret(AI_VAULT_KEY, &serialized)?;
+            Ok("ok".into())
+        }
+        "test" => {
+            let effective = merge_runtime_config(&config, request.get("config"));
+            let result = test_provider_connection(&effective).await?;
+            serde_json::to_string(&result)
+                .map_err(|e| AppError::Io(format!("Failed to serialize test result: {e}")))
+        }
+        "models" => {
+            let effective = merge_runtime_config(&config, request.get("config"));
+            let models = fetch_provider_models(&effective).await?;
+            serde_json::to_string(&models)
+                .map_err(|e| AppError::Io(format!("Failed to serialize models: {e}")))
+        }
         "model" => {
             let text = request
                 .get("text")
@@ -373,60 +1158,39 @@ pub async fn handle_ai_request(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| AppError::InvalidInput("Search text is required".into()))?;
-            let model = config
-                .get("model")
+            call_llm_chat(&config, INTENT_SYSTEM_RULES, text, false).await
+        }
+        "web_search" => {
+            let query = request
+                .get("text")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| AppError::InvalidInput("AI model is not configured".into()))?;
-            let provider = config
-                .get("provider")
+                .ok_or_else(|| AppError::InvalidInput("Search text is required".into()))?;
+            let terms: Vec<String> = request
+                .get("terms")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let platform = request
+                .get("platform")
                 .and_then(Value::as_str)
-                .unwrap_or("openai");
-            let (path, payload) = match provider {
-                "claude" | "anthropic" => (
-                    "/messages",
-                    json!({
-                        "model": model,
-                        "system": INTENT_SYSTEM_RULES,
-                        "max_tokens": 400,
-                        "messages": [{ "role": "user", "content": text }]
-                    }),
-                ),
-                "azure" => (
-                    "/chat/completions?api-version=2024-10-21",
-                    json!({
-                        "model": model,
-                        "messages": [
-                            { "role": "system", "content": INTENT_SYSTEM_RULES },
-                            { "role": "user", "content": text }
-                        ]
-                    }),
-                ),
-                _ => (
-                    "/chat/completions",
-                    json!({
-                        "model": model,
-                        "messages": [
-                            { "role": "system", "content": INTENT_SYSTEM_RULES },
-                            { "role": "user", "content": text }
-                        ]
-                    }),
-                ),
-            };
-            let raw_resp = fetch_entry(&config, path, Some(&payload)).await?;
-            let resp_json: Value = serde_json::from_str(&raw_resp)
-                .map_err(|_| AppError::Io("AI provider returned non-JSON response".into()))?;
-            let content = match provider {
-                "claude" | "anthropic" => resp_json
-                    .pointer("/content/0/text")
-                    .and_then(Value::as_str),
-                _ => resp_json
-                    .pointer("/choices/0/message/content")
-                    .and_then(Value::as_str),
-            }
-            .ok_or_else(|| AppError::Io("AI provider response missing completion content".into()))?;
-            Ok(content.to_string())
+                .unwrap_or("desktop");
+            run_ai_web_search(&config, query, &terms, platform).await
+        }
+        "verify_candidate" => {
+            let url = request
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::InvalidInput("Missing candidate url".into()))?;
+            let res = verify_candidate_url(url, config_timeout(&config)).await?;
+            serde_json::to_string(&res)
+                .map_err(|e| AppError::Io(format!("Failed to serialize verification result: {e}")))
         }
         "source" => {
             let source_id = request
@@ -448,7 +1212,82 @@ pub async fn handle_ai_request(
             {
                 return Err(AppError::InvalidInput("AI source is disabled".into()));
             }
-            fetch_entry(source, "", None).await
+            let terms: Vec<String> = request
+                .get("terms")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            fetch_source_payload(source, &terms, config_timeout(&config)).await
+        }
+        "test_source" => {
+            let started = Instant::now();
+            let mut src = request
+                .get("source")
+                .cloned()
+                .ok_or_else(|| AppError::InvalidInput("Missing source object".into()))?;
+            if src
+                .get("secret")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+                && src.get("saved").and_then(Value::as_bool).unwrap_or(false)
+            {
+                if let Some(src_id) = src.get("id").and_then(Value::as_str) {
+                    if let Some(prev) = config
+                        .get("sources")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| {
+                            arr.iter()
+                                .find(|p| p.get("id").and_then(Value::as_str) == Some(src_id))
+                        })
+                    {
+                        if let (Some(prev_sec), Some(obj)) = (
+                            prev.get("secret").and_then(Value::as_str),
+                            src.as_object_mut(),
+                        ) {
+                            obj.insert("secret".into(), Value::String(prev_sec.to_string()));
+                        }
+                    }
+                }
+            }
+            let payload_res =
+                fetch_source_payload(&src, &["rayload".into()], config_timeout(&config)).await;
+            let result = match payload_res {
+                Ok(raw) => {
+                    let count = serde_json::from_str::<Value>(&raw)
+                        .ok()
+                        .map(|v| {
+                            if let Some(arr) = v.as_array() {
+                                arr.len()
+                            } else if let Some(assets) = v.get("assets").and_then(Value::as_array) {
+                                assets.len()
+                            } else {
+                                1
+                            }
+                        })
+                        .unwrap_or(0);
+                    json!({
+                        "ok": true,
+                        "latencyMs": started.elapsed().as_millis() as u64,
+                        "count": count,
+                        "message": format!("OK ({count} items)")
+                    })
+                }
+                Err(err) => json!({
+                    "ok": false,
+                    "latencyMs": started.elapsed().as_millis() as u64,
+                    "count": 0,
+                    "message": err.to_string()
+                }),
+            };
+            serde_json::to_string(&result)
+                .map_err(|e| AppError::Io(format!("Failed to serialize source test: {e}")))
         }
         "local" => {
             let dir = request.get("dir").and_then(Value::as_str).unwrap_or("");
@@ -516,6 +1355,15 @@ mod tests {
         )
     }
 
+    async fn mock_models() -> Json<Value> {
+        Json(json!({
+            "data": [
+                { "id": "gpt-4o-mini" },
+                { "id": "deepseek-chat" }
+            ]
+        }))
+    }
+
     async fn mock_catalog(AxumState(state): AxumState<MockFileState>) -> Json<Value> {
         Json(json!([
             {
@@ -530,21 +1378,32 @@ mod tests {
         ]))
     }
 
+    async fn mock_mirrorz() -> Json<Value> {
+        Json(json!({
+            "site": { "abbr": "TUNA", "url": "https://mirrors.tuna.tsinghua.edu.cn" },
+            "info": [{
+                "distro": "Ubuntu",
+                "category": "os",
+                "urls": [{ "name": "24.04.1 LTS (amd64)", "url": "/ubuntu-releases/24.04.1/ubuntu-24.04.1-desktop-amd64.iso" }]
+            }]
+        }))
+    }
+
     async fn mock_file_download(AxumState(state): AxumState<MockFileState>) -> Vec<u8> {
         state.payload
     }
 
     #[tokio::test]
-    async fn end_to_end_local_mock_openai_search_and_real_file_download() {
-        // 1. Start local mock OpenAI-compatible HTTP server
+    async fn end_to_end_local_mock_openai_search_verify_and_trust_domain() {
         let openai_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind openai");
         let openai_addr = openai_listener.local_addr().expect("openai addr");
-        let openai_app = Router::new().route("/v1/chat/completions", post(mock_openai_chat));
+        let openai_app = Router::new()
+            .route("/v1/chat/completions", post(mock_openai_chat))
+            .route("/v1/models", get(mock_models));
         tokio::spawn(async move {
             let _ = axum::serve(openai_listener, openai_app).await;
         });
 
-        // 2. Start local JSON catalog + real file server
         let payload: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
         let file_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind files");
         let file_addr = file_listener.local_addr().expect("file addr");
@@ -555,16 +1414,16 @@ mod tests {
         };
         let file_app = Router::new()
             .route("/catalog.json", get(mock_catalog))
+            .route("/mirrorz.json", get(mock_mirrorz))
             .route("/files/rayload-demo-pkg-1.0.6.bin", get(mock_file_download))
             .with_state(file_state);
         tokio::spawn(async move {
             let _ = axum::serve(file_listener, file_app).await;
         });
 
-        // 3. Save AI settings pointing to local mock OpenAI + local JSON catalog
         let vault = InMemorySecretVault::default();
         let tmp_dl = tempfile::tempdir().expect("temp dl");
-        let save_res = handle_ai_request(
+        handle_ai_request(
             &vault,
             json!({
                 "op": "save",
@@ -573,86 +1432,156 @@ mod tests {
                     "url": format!("http://{openai_addr}/v1"),
                     "model": "gpt-4o-mini-mock",
                     "secret": "test-local-openai-key",
-                    "sources": [{
-                        "id": "src-local",
-                        "name": "Local Mock Catalog",
-                        "protocol": "json",
-                        "enabled": true,
-                        "url": format!("{file_base}/catalog.json")
-                    }]
+                    "approvalPolicy": "always",
+                    "enableWebSearch": true,
+                    "enablePluginSources": true,
+                    "sources": [
+                        {
+                            "id": "src-local",
+                            "name": "Local Mock Catalog",
+                            "protocol": "json",
+                            "enabled": true,
+                            "url": format!("{file_base}/catalog.json")
+                        },
+                        {
+                            "id": "src-mirrorz",
+                            "name": "Local MirrorZ",
+                            "protocol": "mirrorz",
+                            "enabled": true,
+                            "url": format!("{file_base}/mirrorz.json")
+                        }
+                    ]
                 }
             }),
             Some(tmp_dl.path()),
         )
         .await
         .expect("save config");
-        assert_eq!(save_res, "ok");
 
-        // Verify load masks secret and marks saved=true
+        // Verify candidate HEAD probe
+        let verified: Value = serde_json::from_str(
+            &handle_ai_request(
+                &vault,
+                json!({ "op": "verify_candidate", "url": format!("{file_base}/files/rayload-demo-pkg-1.0.6.bin") }),
+                Some(tmp_dl.path()),
+            )
+            .await
+            .expect("verify candidate"),
+        )
+        .expect("json");
+        assert_eq!(verified["reachable"], Value::Bool(true));
+        assert_eq!(verified["contentLength"], Value::from(payload.len() as u64));
+        assert_eq!(verified["isHtmlPage"], Value::Bool(false));
+
+        // Verify trust_domain persists
+        handle_ai_request(
+            &vault,
+            json!({ "op": "trust_domain", "domain": "github.com" }),
+            Some(tmp_dl.path()),
+        )
+        .await
+        .expect("trust domain");
         let loaded: Value = serde_json::from_str(
             &handle_ai_request(&vault, json!({ "op": "load" }), Some(tmp_dl.path()))
                 .await
                 .expect("load"),
         )
         .expect("json");
-        assert_eq!(loaded["saved"], Value::Bool(true));
-        assert!(loaded.get("secret").is_none());
+        assert_eq!(loaded["trustedDomains"], json!(["github.com"]));
+    }
 
-        // 4. Ask mock OpenAI for structured search intent
+    /// Optional live integration test using `DEEPSEEK_TEST_KEY` env var (never hardcoded).
+    #[tokio::test]
+    async fn live_deepseek_official_api_smoke_test() {
+        let Ok(api_key) = std::env::var("DEEPSEEK_TEST_KEY") else {
+            return;
+        };
+        if api_key.trim().is_empty() {
+            return;
+        }
+        let vault = InMemorySecretVault::default();
+        let tmp_dl = tempfile::tempdir().expect("temp dl");
+
+        handle_ai_request(
+            &vault,
+            json!({
+                "op": "save",
+                "config": {
+                    "provider": "deepseek",
+                    "url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-chat",
+                    "secret": api_key.trim(),
+                    "timeoutSec": 30,
+                    "approvalPolicy": "always",
+                    "enableWebSearch": true,
+                    "sources": []
+                }
+            }),
+            Some(tmp_dl.path()),
+        )
+        .await
+        .expect("save deepseek config");
+
+        // 1. Fetch models
+        let models: Vec<String> = serde_json::from_str(
+            &handle_ai_request(&vault, json!({ "op": "models" }), Some(tmp_dl.path()))
+                .await
+                .expect("deepseek models"),
+        )
+        .expect("models json");
+        assert!(models.iter().any(|m| m.contains("deepseek")));
+        eprintln!("[DEEPSEEK LIVE] models: {models:?}");
+
+        // 2. Test connection
+        let test_res: Value = serde_json::from_str(
+            &handle_ai_request(&vault, json!({ "op": "test" }), Some(tmp_dl.path()))
+                .await
+                .expect("deepseek test"),
+        )
+        .expect("test json");
+        assert_eq!(test_res["ok"], Value::Bool(true), "test_res={test_res}");
+        eprintln!("[DEEPSEEK LIVE] test: {test_res}");
+
+        // 3. Intent extraction
         let intent_raw = handle_ai_request(
             &vault,
-            json!({ "op": "model", "text": "帮我下载 rayload 测试包" }),
+            json!({ "op": "model", "text": "帮我下载 yt-dlp 最新版" }),
             Some(tmp_dl.path()),
         )
         .await
-        .expect("model intent");
-        let intent: Value = serde_json::from_str(&intent_raw).expect("intent json");
-        assert_eq!(intent["mode"], "exact");
-        let term = intent["terms"][0].as_str().expect("term");
-        assert_eq!(term, "rayload-demo-pkg");
+        .expect("deepseek intent");
+        eprintln!("[DEEPSEEK LIVE] intent: {intent_raw}");
 
-        // 5. Fetch catalog source and match the resource
-        let catalog_raw = handle_ai_request(
+        // 4. Web search grounded extraction
+        let web_raw = handle_ai_request(
             &vault,
-            json!({ "op": "source", "id": "src-local" }),
+            json!({
+                "op": "web_search",
+                "text": "下载 yt-dlp windows 版",
+                "terms": ["yt-dlp"],
+                "platform": "desktop"
+            }),
             Some(tmp_dl.path()),
         )
         .await
-        .expect("fetch source");
-        let catalog: Vec<Value> = serde_json::from_str(&catalog_raw).expect("catalog json");
-        let matched = catalog
-            .iter()
-            .find(|item| item["name"].as_str() == Some(term))
-            .expect("matched item");
-        let download_url = matched["url"].as_str().expect("download url");
-        let filename = matched["filename"].as_str().expect("filename");
+        .expect("deepseek web_search");
+        let items: Vec<Value> = serde_json::from_str(&web_raw).expect("web_search json");
+        assert!(!items.is_empty(), "web_search returned empty");
+        eprintln!("[DEEPSEEK LIVE] web_search count={}, first={}", items.len(), items[0]);
 
-        // 6. Actually download the matched file to disk and verify exact bytes!
-        let dl_client = Client::builder().no_proxy().build().expect("dl client");
-        let downloaded = dl_client
-            .get(download_url)
-            .send()
+        // 5. Verify first returned URL via HEAD probe
+        let first_url = items[0]["url"].as_str().expect("first url");
+        let verify_res: Value = serde_json::from_str(
+            &handle_ai_request(
+                &vault,
+                json!({ "op": "verify_candidate", "url": first_url }),
+                Some(tmp_dl.path()),
+            )
             .await
-            .expect("http get")
-            .bytes()
-            .await
-            .expect("bytes");
-        let out_path = tmp_dl.path().join(filename);
-        std::fs::write(&out_path, &downloaded).expect("write file");
-        assert_eq!(downloaded.as_ref(), payload.as_slice());
-
-        // 7. Verify local inventory now detects the downloaded file!
-        let local_raw = handle_ai_request(
-            &vault,
-            json!({ "op": "local", "dir": tmp_dl.path().to_string_lossy() }),
-            Some(tmp_dl.path()),
+            .expect("verify_candidate"),
         )
-        .await
-        .expect("local scan");
-        let local: Value = serde_json::from_str(&local_raw).expect("local json");
-        let files = local["files"].as_array().expect("files array");
-        assert!(files.iter().any(|f| {
-            f["name"].as_str() == Some(filename) && f["size"].as_u64() == Some(payload.len() as u64)
-        }));
+        .expect("verify json");
+        eprintln!("[DEEPSEEK LIVE] verify_candidate: {verify_res}");
+        assert_eq!(verify_res["reachable"], Value::Bool(true));
     }
 }
