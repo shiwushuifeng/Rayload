@@ -581,12 +581,21 @@ pub async fn pair_request(
         message: format!("device returned an invalid ping: {error}"),
     })?;
     let name = ping["name"].as_str().unwrap_or(address).to_string();
+    // Check the selected host before posting credentials or issuing a reverse ticket.
+    if let Some(expected) = expected_fingerprint.filter(|value| !value.is_empty()) {
+        if ping["fingerprint"].as_str() != Some(expected) {
+            return Err(PairFailure {
+                diagnostic: LanDiagnosticCode::FingerprintMismatch,
+                message: "device fingerprint changed before pairing".into(),
+            });
+        }
+    }
 
     let key = SigningKey::generate(&mut OsRng);
     let my_id = uuid::Uuid::new_v4().to_string();
     let public_key = STANDARD.encode(key.verifying_key().to_bytes());
     // The receiver shows a 90s approval prompt, so allow a small buffer on top.
-    let request_timeout = Duration::from_secs(95);
+    let request_timeout = crate::api_auth::PAIR_TTL + Duration::from_secs(5);
     let direct = http_client(true).map_err(|message| PairFailure {
         diagnostic: LanDiagnosticCode::ServiceUnreachable,
         message,
@@ -1862,6 +1871,8 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(mismatch.diagnostic, LanDiagnosticCode::FingerprintMismatch);
+        assert!(auth.devices().is_empty());
+        assert!(local_auth.devices().is_empty());
         assert!(
             !store.exists(),
             "pair_request must not persist peers before commit_peer"

@@ -8,6 +8,7 @@ const hideTaskDetailMock = vi.fn()
 const isEngineReadyMock = vi.fn(() => true)
 
 const taskStore = reactive({
+  taskList: [],
   isCurrentListEmpty: false,
   changeCurrentList: (...args: unknown[]) => changeCurrentListMock(...args),
   fetchList: (...args: unknown[]) => fetchListMock(...args),
@@ -30,6 +31,9 @@ vi.mock('vue-i18n', () => ({
 }))
 
 vi.mock('naive-ui', () => ({
+  NButton: { template: '<button><slot /></button>' },
+  NCheckbox: { template: '<input type="checkbox" />' },
+  NIcon: { template: '<i><slot /></i>' },
   useDialog: () => ({}),
 }))
 
@@ -45,10 +49,11 @@ vi.mock('@/stores/preference', () => ({
   usePreferenceStore: () => preferenceStore,
 }))
 
+const remoteTasks = reactive<Array<{ gid: string; status: string }>>([])
 vi.mock('@/stores/lan', () => ({
   remoteTaskToAria2: (task: unknown) => task,
   useLanStore: () => ({
-    remoteTasks: [],
+    remoteTasks,
     devices: [],
     startTaskPolling: vi.fn(),
     stopTaskPolling: vi.fn(),
@@ -95,6 +100,10 @@ vi.mock('@/components/task/TaskList.vue', () => ({
   default: { template: '<div class="task-list-stub" />' },
 }))
 
+vi.mock('@/components/task/TaskTable.vue', () => ({
+  default: { template: '<div class="task-table-stub" />' },
+}))
+
 vi.mock('@/components/task/TaskDetail.vue', () => ({
   default: { template: '<div class="task-detail-stub" />' },
 }))
@@ -120,6 +129,7 @@ describe('TaskView', () => {
     appStore.interval = 1000
     isEngineReadyMock.mockReturnValue(true)
     taskStore.isCurrentListEmpty = false
+    remoteTasks.length = 0
     preferenceStore.config.showLogoWhenEmpty = true
   })
 
@@ -145,6 +155,17 @@ describe('TaskView', () => {
     await vi.advanceTimersByTimeAsync(1500)
 
     expect(fetchListMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the list visible when only a paired device has active tasks', async () => {
+    taskStore.isCurrentListEmpty = true
+    remoteTasks.push({ gid: 'remote-1', status: 'active' })
+    const wrapper = mount(TaskView, { props: { status: 'progress' } })
+    expect(wrapper.find('.empty-brand').exists()).toBe(false)
+    remoteTasks.length = 0
+    await flushPromises()
+    expect(wrapper.find('.empty-brand').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('shows the mark on mount before engine startup finishes', () => {

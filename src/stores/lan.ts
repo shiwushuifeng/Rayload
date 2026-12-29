@@ -22,6 +22,7 @@ export interface PairResult {
 }
 
 export interface LanPairRequest {
+  remainingMs: number
   id: string
   name: string
   fingerprint: string

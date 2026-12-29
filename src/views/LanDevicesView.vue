@@ -128,6 +128,7 @@ async function renderQr(): Promise<void> {
       address: pairingAddress.value,
       username: pairingInfo.value.username,
       password: pairingInfo.value.password,
+      fingerprint: pairingInfo.value.fingerprint,
       name: pairingInfo.value.name,
       arch: pairingInfo.value.arch,
     }),
@@ -374,8 +375,8 @@ onBeforeUnmount(() => {
       </div>
     </NCard>
 
-    <NModal :show="pending !== null" :mask-closable="false" :closable="false" :z-index="1500">
-      <section v-if="pending" class="lan-fingerprint" role="alertdialog" aria-modal="true">
+    <NModal :show="pending !== null" :mask-closable="false" :closable="false" :auto-focus="false" :z-index="1500">
+      <div v-if="pending" class="lan-fingerprint" role="alertdialog" aria-modal="true">
         <h3>
           <NIcon :size="18"><ShieldCheckmarkOutline /></NIcon> {{ t('lan-devices.fingerprint-title') }}
         </h3>
@@ -385,7 +386,7 @@ onBeforeUnmount(() => {
           <NButton @click="cancel">{{ t('app.cancel') }}</NButton>
           <NButton type="primary" @click="confirm">{{ t('lan-devices.fingerprint-confirm') }}</NButton>
         </div>
-      </section>
+      </div>
     </NModal>
 
     <section class="lan-list" :aria-label="t('lan-devices.paired-title')">

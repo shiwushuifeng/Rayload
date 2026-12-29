@@ -35,7 +35,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::api_auth::{
     fingerprint_of, AuthService, PairingRequestView, PendingPairData, ARCH_HEADER, DEVICE_HEADER,
-    IDENTITY_HEADER, NAME_HEADER, PUBLIC_KEY_HEADER, TICKET_HEADER,
+    IDENTITY_HEADER, NAME_HEADER, PAIR_TTL, PUBLIC_KEY_HEADER, TICKET_HEADER,
 };
 
 pub const LISTEN_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 6767);
@@ -537,18 +537,26 @@ async fn pair(
 
     if state.backend.requires_pair_approval() {
         state.backend.notify_pair_request(&PairingRequestView {
+            remaining_ms: PAIR_TTL.as_millis() as u64,
             id: data.id.clone(),
             name: data.name.clone(),
             fingerprint: data.fingerprint.clone(),
             arch: data.arch.clone(),
         });
-        match tokio::time::timeout(std::time::Duration::from_secs(90), receiver).await {
+        match tokio::time::timeout(PAIR_TTL, receiver).await {
             Ok(Ok(true)) => {}
-            _ => {
-                let _ = state.auth.resolve_pair(&data.id, false);
+            Ok(Ok(false)) => {
                 return (
                     StatusCode::FORBIDDEN,
                     Json(serde_json::json!({ "error": "pairing request was not approved" })),
+                )
+                    .into_response();
+            }
+            Err(_) | Ok(Err(_)) => {
+                let _ = state.auth.resolve_pair(&data.id, false);
+                return (
+                    StatusCode::REQUEST_TIMEOUT,
+                    Json(serde_json::json!({ "error": "pairing request timed out" })),
                 )
                     .into_response();
             }

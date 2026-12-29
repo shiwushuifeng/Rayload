@@ -20,7 +20,7 @@ use crate::lan_client::{
 use crate::lan_discovery::DiscoveredPeer;
 use crate::services::lan_api::{LanApiServerState, LanAuthState};
 
-const PAIR_APPROVAL_WINDOW_SECS: u64 = 90;
+const PAIR_APPROVAL_WINDOW_SECS: u64 = crate::api_auth::PAIR_TTL.as_secs();
 const FINISHED_JOB_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -54,7 +54,7 @@ struct PairJobEntry {
     finished_at: Option<Instant>,
     status: PairJobStatus,
     cancelled: Arc<AtomicBool>,
-    abort_handle: Option<tokio::task::AbortHandle>,
+    join_handle: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -124,7 +124,7 @@ pub fn start_pair_job(
                     remaining_secs: PAIR_APPROVAL_WINDOW_SECS,
                 },
                 cancelled: Arc::clone(&cancelled),
-                abort_handle: None,
+                join_handle: None,
             },
         );
     }
@@ -133,7 +133,7 @@ pub fn start_pair_job(
     let task_jobs = Arc::clone(&jobs.jobs);
     let task_ticket = ticket;
     let task_cancelled = cancelled;
-    let join_handle = tokio::spawn(async move {
+    let join_handle = tauri::async_runtime::spawn(async move {
         let outcome = lan_client::pair_request(
             &address,
             &username,
@@ -159,7 +159,7 @@ pub fn start_pair_job(
                 entry.status.diagnostic = Some(LanDiagnosticCode::Cancelled);
                 entry.status.remaining_secs = 0;
                 entry.finished_at.get_or_insert_with(Instant::now);
-                entry.abort_handle = None;
+                entry.join_handle = None;
             }
             return;
         }
@@ -197,7 +197,7 @@ pub fn start_pair_job(
         }
         entry.status.remaining_secs = 0;
         entry.finished_at = Some(Instant::now());
-        entry.abort_handle = None;
+        entry.join_handle = None;
     });
 
     let mut guard = jobs_map
@@ -205,7 +205,7 @@ pub fn start_pair_job(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(entry) = guard.get_mut(&job_id) {
         if entry.status.state == PairJobPhase::Pending {
-            entry.abort_handle = Some(join_handle.abort_handle());
+            entry.join_handle = Some(join_handle);
         } else {
             join_handle.abort();
         }
@@ -236,7 +236,7 @@ pub fn cancel_pair_job(
     auth: &AuthService,
     job_id: &str,
 ) -> Result<(), String> {
-    let (ticket, abort_handle) = {
+    let (ticket, join_handle) = {
         let mut guard = jobs
             .jobs
             .lock()
@@ -245,7 +245,7 @@ pub fn cancel_pair_job(
             return Ok(());
         };
         entry.cancelled.store(true, Ordering::SeqCst);
-        let abort_handle = entry.abort_handle.take();
+        let join_handle = entry.join_handle.take();
         let ticket = if entry.status.state == PairJobPhase::Pending {
             entry.status.state = PairJobPhase::Cancelled;
             entry.status.diagnostic = Some(LanDiagnosticCode::Cancelled);
@@ -255,9 +255,9 @@ pub fn cancel_pair_job(
         } else {
             None
         };
-        (ticket, abort_handle)
+        (ticket, join_handle)
     };
-    if let Some(handle) = abort_handle {
+    if let Some(handle) = join_handle {
         handle.abort();
     }
     if let Some(ticket) = ticket {
@@ -267,7 +267,7 @@ pub fn cancel_pair_job(
 }
 
 #[tauri::command]
-pub fn lan_pair_start(
+pub async fn lan_pair_start(
     app: AppHandle,
     state: State<'_, LanAuthState>,
     jobs: State<'_, LanPairJobState>,
@@ -902,5 +902,28 @@ mod tests {
             Err(AuthError::BadTicket)
         );
         assert!(!store_path.exists());
+    }
+
+    #[test]
+    fn start_pair_job_succeeds_outside_tokio_runtime() {
+        // Keep the connection open without answering the ping so cancellation
+        // cannot race a connection-refused error on the runtime worker.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let local_auth = Arc::new(AuthService::new("admin", "secret", HEARTBEAT_TTL));
+        let jobs = LanPairJobState::new();
+        let store_path = std::env::temp_dir().join("rayload-job-sync-test-peers.json");
+
+        let job_id = start_pair_job(
+            &jobs,
+            Arc::clone(&local_auth),
+            store_path,
+            format!("http://{}", listener.local_addr().unwrap()),
+            "admin".into(),
+            "secret".into(),
+            None,
+        );
+        cancel_pair_job(&jobs, &local_auth, &job_id).unwrap();
+        let status = get_pair_job_status(&jobs, &job_id).unwrap();
+        assert_eq!(status.state, PairJobPhase::Cancelled);
     }
 }

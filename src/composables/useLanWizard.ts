@@ -36,6 +36,7 @@ interface HostCredentials {
 }
 
 interface PairingQrPayload {
+  fingerprint?: string
   type?: string
   address?: string
   username?: string
@@ -89,6 +90,7 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
 
   let pollTimer: number | undefined
   let pollingInFlight = false
+  let generation = 0
   let permissionListenerAttached = false
 
   const combinedCandidates = computed<LanScanResult[]>(() => {
@@ -158,8 +160,28 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
     }
   }
 
-  function open(): void {
+  async function cancelJob(id: string): Promise<void> {
+    if (!id) return
+    try {
+      await lan.cancelPairJob(id)
+    } catch (error) {
+      logger.debug('LanWizard.cancel', error)
+    }
+  }
+
+  function invalidateAttempt(): Promise<void> {
+    generation++
     stopPolling()
+    startingPair.value = false
+    probing.value = false
+    scanning.value = false
+    const activeJob = jobId.value
+    jobId.value = ''
+    return cancelJob(activeJob)
+  }
+
+  function open(): void {
+    void invalidateAttempt()
     step.value = 'prepare'
     method.value = 'scan'
     diagnostic.value = null
@@ -185,20 +207,12 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
   }
 
   async function close(): Promise<void> {
-    stopPolling()
+    const cancellation = invalidateAttempt()
     showQrScanner.value = false
     detachPermissionListener()
-    const activeJob = jobId.value
-    jobId.value = ''
-    if (activeJob && step.value === 'wait') {
-      try {
-        await lan.cancelPairJob(activeJob)
-      } catch (error) {
-        logger.debug('LanWizard.cancelOnClose', error)
-      }
-    }
     visible.value = false
     options.onClosed?.()
+    await cancellation
   }
 
   function requestLocalNetworkPermission(): void {
@@ -229,6 +243,7 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
 
   function setMethod(next: LanWizardMethod): void {
     if (method.value === next) return
+    void invalidateAttempt()
     method.value = next
     diagnostic.value = null
     if (next !== 'qr') {
@@ -241,11 +256,14 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
 
   async function scanNetwork(): Promise<void> {
     if (scanning.value) return
+    const attempt = generation
     scanning.value = true
     diagnostic.value = null
     try {
-      scanResults.value = await lan.scan()
+      const results = await lan.scan()
+      if (attempt === generation) scanResults.value = results
     } catch (error) {
+      if (attempt !== generation || step.value !== 'method') return
       const message = getErrorMessage(error)
       logger.debug('LanWizard.scan', error)
       if (message.toLowerCase().includes('no lan address')) {
@@ -254,18 +272,24 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
         diagnostic.value = { code: 'service-unreachable', detail: message }
       }
     } finally {
-      scanning.value = false
+      if (attempt === generation) scanning.value = false
     }
   }
 
   async function probeAndEnterVerify(addressToProbe: string, fallback?: Partial<LanWizardTarget>): Promise<boolean> {
     if (probing.value) return false
+    const attempt = generation
     probing.value = true
     diagnostic.value = null
     try {
       const result = await lan.probe(addressToProbe)
+      if (attempt !== generation) return false
       if (result.diagnostic !== 'ok') {
         diagnostic.value = { code: result.diagnostic, detail: result.detail }
+        return false
+      }
+      if (fallback?.fingerprint && result.fingerprint !== fallback.fingerprint) {
+        diagnostic.value = { code: 'fingerprint-mismatch' }
         return false
       }
       target.value = {
@@ -279,12 +303,14 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
         username.value = hostCredentials.value.username
       }
       step.value = 'verify'
+      diagnostic.value = null
       return true
     } catch (error) {
+      if (attempt !== generation) return false
       diagnostic.value = { code: 'service-unreachable', detail: getErrorMessage(error) }
       return false
     } finally {
-      probing.value = false
+      if (attempt === generation) probing.value = false
     }
   }
 
@@ -310,9 +336,11 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
         return
       }
       manualAddress.value = payload.address
+      const attempt = generation
+      const matched = await probeAndEnterVerify(payload.address, { fingerprint: payload.fingerprint })
+      if (!matched || attempt !== generation) return
       username.value = payload.username
       password.value = payload.password
-      await probeAndEnterVerify(payload.address)
     } catch (error) {
       logger.warn('LanWizard.qr', error)
       diagnostic.value = { code: 'invalid-address' }
@@ -322,21 +350,26 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
   async function pollJobOnce(): Promise<void> {
     if (!jobId.value || pollingInFlight || step.value !== 'wait') return
     pollingInFlight = true
+    const attempt = generation
     try {
       const status = await lan.pairJobStatus(jobId.value)
+      if (attempt !== generation) return
       if (status.state === 'pending') {
         remainingSecs.value = status.remainingSecs
         return
       }
       stopPolling()
+      jobId.value = ''
       remainingSecs.value = 0
       if (status.state === 'paired' && status.result) {
-        pairResult.value = status.result
         try {
           await lan.confirm(status.result.id)
         } catch (error) {
           logger.debug('LanWizard.confirm', error)
+          throw error
         }
+        if (attempt !== generation) return
+        pairResult.value = status.result
         finishName.value = status.result.name
         finishNote.value = ''
         finishColor.value = resolveDeviceColor(status.result.id, status.result.name) ?? '#2563EB'
@@ -356,34 +389,36 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
         }
       }
     } catch (error) {
+      if (attempt !== generation) return
       stopPolling()
       diagnostic.value = { code: 'service-unreachable', detail: getErrorMessage(error) }
     } finally {
-      pollingInFlight = false
+      if (attempt === generation) pollingInFlight = false
     }
   }
 
   async function startPairing(): Promise<void> {
     if (!target.value || !username.value.trim() || !password.value || startingPair.value) return
+    const attempt = generation
+    const { address, fingerprint } = target.value
+    const user = username.value.trim()
+    const secret = password.value
     startingPair.value = true
     diagnostic.value = null
     try {
-      const verified = await lan.probe(target.value.address, username.value.trim(), password.value)
+      const verified = await lan.probe(address, user, secret)
+      if (attempt !== generation) return
       if (verified.diagnostic !== 'ok') {
         diagnostic.value = { code: verified.diagnostic, detail: verified.detail }
         return
       }
-      if (target.value.fingerprint && verified.fingerprint && target.value.fingerprint !== verified.fingerprint) {
+      if (fingerprint && fingerprint !== verified.fingerprint) {
         diagnostic.value = { code: 'fingerprint-mismatch' }
         return
       }
-      const expectedFingerprint = verified.fingerprint || target.value.fingerprint || undefined
-      const startedId = await lan.startPairJob(
-        target.value.address,
-        username.value.trim(),
-        password.value,
-        expectedFingerprint,
-      )
+      const expectedFingerprint = verified.fingerprint || fingerprint || undefined
+      const startedId = await lan.startPairJob(address, user, secret, expectedFingerprint)
+      if (attempt !== generation) return cancelJob(startedId)
       jobId.value = startedId
       remainingSecs.value = PAIR_WAIT_SECONDS
       step.value = 'wait'
@@ -395,33 +430,34 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
         void pollJobOnce()
       }, POLL_INTERVAL_MS)
     } catch (error) {
+      if (attempt !== generation) return
       diagnostic.value = { code: 'service-unreachable', detail: getErrorMessage(error) }
     } finally {
-      startingPair.value = false
+      if (attempt === generation) startingPair.value = false
     }
   }
 
   async function retryPairing(): Promise<void> {
+    if (startingPair.value) return
+    if (jobId.value) {
+      const cancellation = invalidateAttempt()
+      const attempt = generation
+      await cancellation
+      if (attempt !== generation) return
+    }
     diagnostic.value = null
     await startPairing()
   }
 
   async function cancelWaiting(): Promise<void> {
-    stopPolling()
-    const activeJob = jobId.value
-    jobId.value = ''
-    if (activeJob) {
-      try {
-        await lan.cancelPairJob(activeJob)
-      } catch (error) {
-        logger.debug('LanWizard.cancelWaiting', error)
-      }
-    }
+    const cancellation = invalidateAttempt()
     diagnostic.value = null
     step.value = 'verify'
+    await cancellation
   }
 
   function goBack(): void {
+    if (step.value !== 'wait') void invalidateAttempt()
     diagnostic.value = null
     if (step.value === 'method') {
       step.value = 'prepare'
@@ -467,7 +503,7 @@ export function useLanWizard(options: UseLanWizardOptions = {}) {
   }
 
   onBeforeUnmount(() => {
-    stopPolling()
+    void invalidateAttempt()
     detachPermissionListener()
   })
 

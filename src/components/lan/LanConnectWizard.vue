@@ -66,10 +66,11 @@ function handleDiagnosticBack(): void {
   <NModal
     :show="wizard.visible.value"
     :mask-closable="false"
+    :auto-focus="false"
     transform-origin="center"
     @update:show="(visible: boolean) => !visible && wizard.close()"
   >
-    <section class="lan-wizard" role="dialog" aria-modal="true" :aria-label="t('lan-wizard.title')">
+    <div class="lan-wizard" role="dialog" aria-modal="true" :aria-label="t('lan-wizard.title')">
       <header class="lan-wizard__header">
         <div>
           <h3>{{ t('lan-wizard.title') }}</h3>
@@ -422,7 +423,7 @@ function handleDiagnosticBack(): void {
         @close="wizard.setQrScannerVisible(false)"
         @result="wizard.handleQrResult"
       />
-    </section>
+    </div>
   </NModal>
 </template>
 

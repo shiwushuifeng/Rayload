@@ -29,7 +29,7 @@ pub const HEARTBEAT_TTL: Duration = Duration::from_secs(72 * 60 * 60);
 /// Signed requests older or newer than this are refused (replay window).
 pub const CLOCK_SKEW: Duration = Duration::from_secs(300);
 /// A pairing request must be approved within this window.
-pub const PAIR_TTL: Duration = Duration::from_secs(120);
+pub const PAIR_TTL: Duration = Duration::from_secs(90);
 /// A reverse-pairing ticket can be redeemed once within this window.
 pub const TICKET_TTL: Duration = Duration::from_secs(300);
 /// A device counts as online while its heartbeat is this fresh.
@@ -110,13 +110,20 @@ struct PendingPair {
     fingerprint: String,
     arch: String,
     created: Instant,
-    responder: Option<oneshot::Sender<bool>>,
+    responder: oneshot::Sender<bool>,
+}
+
+impl PendingPair {
+    fn is_active(&self, now: Instant) -> bool {
+        now.duration_since(self.created) < PAIR_TTL && !self.responder.is_closed()
+    }
 }
 
 /// What the UI shows for an incoming pairing request.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingRequestView {
+    pub remaining_ms: u64,
     pub id: String,
     pub name: String,
     pub fingerprint: String,
@@ -374,7 +381,7 @@ impl AuthService {
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.retain(|_, request| now.duration_since(request.created) <= PAIR_TTL);
+        pending.retain(|_, request| request.is_active(now));
         pending.insert(
             id,
             PendingPair {
@@ -382,7 +389,7 @@ impl AuthService {
                 fingerprint: data.fingerprint.clone(),
                 arch: data.arch.clone(),
                 created: now,
-                responder: Some(sender),
+                responder: sender,
             },
         );
         Ok((data, receiver))
@@ -395,10 +402,11 @@ impl AuthService {
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.retain(|_, request| now.duration_since(request.created) <= PAIR_TTL);
+        pending.retain(|_, request| request.is_active(now));
         pending
             .iter()
             .map(|(id, request)| PairingRequestView {
+                remaining_ms: (PAIR_TTL - now.duration_since(request.created)).as_millis() as u64,
                 id: id.clone(),
                 name: request.name.clone(),
                 fingerprint: request.fingerprint.clone(),
@@ -413,13 +421,16 @@ impl AuthService {
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(mut request) = pending.remove(id) else {
+        let Some(request) = pending.remove(id) else {
             return Err(AuthError::BadTicket);
         };
-        if let Some(responder) = request.responder.take() {
-            let _ = responder.send(approved);
+        if !request.is_active(Instant::now()) {
+            return Err(AuthError::BadTicket);
         }
-        Ok(())
+        request
+            .responder
+            .send(approved)
+            .map_err(|_| AuthError::BadTicket)
     }
 
     /// Registers or rotates a device key and returns the server public key.
@@ -966,6 +977,36 @@ mod tests {
             auth.redeem_ticket(&ticket, "tablet", "Tablet", key.verifying_key().as_bytes()),
             Err(AuthError::BadTicket)
         );
+    }
+
+    #[test]
+    fn expired_or_disconnected_requests_cannot_be_approved() {
+        let auth = service(HEARTBEAT_TTL);
+        let key = SigningKey::generate(&mut OsRng);
+        let begin = || {
+            auth.begin_pair(
+                "tablet",
+                "Tablet",
+                key.verifying_key().as_bytes(),
+                "aa:bb".into(),
+                "aarch64",
+                "192.168.1.5",
+                "ticket",
+            )
+            .unwrap()
+        };
+        let (data, receiver) = begin();
+        drop(receiver);
+        assert_eq!(auth.resolve_pair(&data.id, true), Err(AuthError::BadTicket));
+        let (data, _receiver) = begin();
+        auth.pending
+            .lock()
+            .unwrap()
+            .get_mut(&data.id)
+            .unwrap()
+            .created -= PAIR_TTL;
+        assert_eq!(auth.resolve_pair(&data.id, true), Err(AuthError::BadTicket));
+        assert!(auth.pending_requests().is_empty());
     }
 
     #[test]

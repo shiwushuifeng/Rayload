@@ -14,28 +14,27 @@ const { t } = useI18n()
 const lan = useLanStore()
 const message = useAppMessage()
 
-const queue = ref<LanPairRequest[]>([])
+const queue = ref<Array<LanPairRequest & { expiresAt: number }>>([])
 const busy = ref(false)
 const current = computed(() => queue.value[0] ?? null)
 let unlistenRequest: (() => void) | null = null
 let unlistenPaired: (() => void) | null = null
 let expiry: number | undefined
 
-// The backend drops unanswered requests after 90 seconds; mirror that so the
-// dialog cannot outlive the request it describes.
-const DECISION_WINDOW_MS = 90_000
+let disposed = false
 
 function armExpiry(): void {
   window.clearTimeout(expiry)
-  if (queue.value.length === 0) return
-  expiry = window.setTimeout(() => {
-    queue.value.shift()
-    armExpiry()
-  }, DECISION_WINDOW_MS)
+  const now = Date.now()
+  queue.value = queue.value.filter((item) => item.expiresAt > now)
+  if (disposed || !current.value) return
+  expiry = window.setTimeout(armExpiry, current.value.expiresAt - now)
 }
 
 function enqueue(request: LanPairRequest): void {
-  if (!queue.value.some((item) => item.id === request.id)) queue.value.push(request)
+  if (disposed || queue.value.some((item) => item.id === request.id)) return
+  queue.value.push({ ...request, expiresAt: Date.now() + request.remainingMs })
+  queue.value.sort((a, b) => a.expiresAt - b.expiresAt)
   armExpiry()
 }
 
@@ -51,7 +50,7 @@ async function decide(approved: boolean): Promise<void> {
     logger.debug('LanPair.decide', error)
     message.error(getErrorMessage(error))
   } finally {
-    queue.value.shift()
+    queue.value = queue.value.filter((item) => item.id !== request.id)
     busy.value = false
     armExpiry()
   }
@@ -59,18 +58,25 @@ async function decide(approved: boolean): Promise<void> {
 
 onMounted(async () => {
   try {
+    unlistenRequest = await listen<LanPairRequest>('lan:pair-request', ({ payload }) => enqueue(payload))
+    if (disposed) return unlistenRequest()
+    unlistenPaired = await listen<string>('lan:paired', ({ payload }) => {
+      void lan.refreshDevices()
+      message.success(t('lan-devices.pair-request-paired', { name: payload }))
+    })
+    if (disposed) return unlistenPaired()
+  } catch (error) {
+    logger.debug('LanPair.listen', error)
+  }
+  try {
     for (const request of await lan.pairRequests()) enqueue(request)
   } catch (error) {
     logger.debug('LanPair.pending', error)
   }
-  unlistenRequest = await listen<LanPairRequest>('lan:pair-request', ({ payload }) => enqueue(payload))
-  unlistenPaired = await listen<string>('lan:paired', ({ payload }) => {
-    void lan.refreshDevices()
-    message.success(t('lan-devices.pair-request-paired', { name: payload }))
-  })
 })
 
 onUnmounted(() => {
+  disposed = true
   window.clearTimeout(expiry)
   unlistenRequest?.()
   unlistenPaired?.()
@@ -78,8 +84,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <NModal :show="current !== null" :mask-closable="false" :closable="false" :z-index="1600">
-    <section
+  <NModal :show="current !== null" :mask-closable="false" :closable="false" :auto-focus="false" :z-index="1600">
+    <div
       v-if="current"
       class="pair-request"
       role="alertdialog"
@@ -102,7 +108,7 @@ onUnmounted(() => {
           {{ t('lan-devices.pair-request-approve') }}
         </NButton>
       </div>
-    </section>
+    </div>
   </NModal>
 </template>
 

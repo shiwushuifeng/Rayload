@@ -235,6 +235,93 @@ describe('useLanWizard', () => {
     wrapper.unmount()
   })
 
+  async function preparePairing() {
+    const wizard = mountWizard()
+    const { api } = wizard
+    api.open()
+    api.goToMethod()
+    api.manualAddress.value = '192.168.1.25'
+    await api.submitManualAddress()
+    api.username.value = 'admin'
+    api.password.value = 'secret'
+    return wizard
+  }
+
+  it('cancels a job whose id arrives after the wizard has reopened', async () => {
+    const { api, wrapper } = await preparePairing()
+    let resolveJob!: (id: string) => void
+    mockLanStore.startPairJob.mockReturnValueOnce(new Promise<string>((resolve) => (resolveJob = resolve)))
+    const starting = api.startPairing()
+    await Promise.resolve()
+    await api.close()
+    api.open()
+    resolveJob('late')
+    await starting
+    expect(mockLanStore.cancelPairJob).toHaveBeenCalledWith('late')
+    expect(api.step.value).toBe('prepare')
+    expect(api.jobId.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('ignores late approvals after cancellation and cancels the next job on unmount', async () => {
+    const { api, wrapper } = await preparePairing()
+    let resolvePoll!: (status: PairJobStatus) => void
+    mockLanStore.pairJobStatus.mockReturnValueOnce(new Promise<PairJobStatus>((resolve) => (resolvePoll = resolve)))
+    await api.startPairing()
+    await vi.advanceTimersByTimeAsync(1000)
+    await api.cancelWaiting()
+    mockLanStore.startPairJob.mockResolvedValueOnce('job-2')
+    await api.startPairing()
+    resolvePoll({
+      jobId: 'job-1',
+      state: 'paired',
+      remainingSecs: 0,
+      result: { id: 'old', name: 'Tablet', fingerprint: 'aa' },
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockLanStore.confirm).not.toHaveBeenCalled()
+    expect(api.step.value).toBe('wait')
+    wrapper.unmount()
+    expect(mockLanStore.cancelPairJob).toHaveBeenLastCalledWith('job-2')
+  })
+
+  it('does not show success if local confirmation fails', async () => {
+    const { api, wrapper } = await preparePairing()
+    mockLanStore.pairJobStatus.mockResolvedValueOnce({
+      jobId: 'job-1',
+      state: 'paired',
+      remainingSecs: 0,
+      result: { id: 'peer', name: 'Tablet', fingerprint: 'aa' },
+    })
+    mockLanStore.confirm.mockRejectedValueOnce(new Error('device not found'))
+    await api.startPairing()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(api.step.value).toBe('wait')
+    expect(api.diagnostic.value?.detail).toBe('device not found')
+    wrapper.unmount()
+  })
+
+  it('rejects a different host before filling credentials from a QR code', async () => {
+    const { api, wrapper } = mountWizard()
+    api.open()
+    api.goToMethod()
+    api.setMethod('qr')
+    await api.handleQrResult(
+      JSON.stringify({
+        type: 'rayload-lan',
+        address: 'http://192.168.1.25:6767',
+        username: 'qr-user',
+        password: 'qr-password',
+        fingerprint: 'changed',
+      }),
+    )
+    expect(api.diagnostic.value?.code).toBe('fingerprint-mismatch')
+    expect(api.password.value).toBe('')
+    expect(api.step.value).toBe('method')
+    expect(mockLanStore.startPairJob).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('blocks pairing when probe detects a changed fingerprint', async () => {
     const { api, wrapper } = mountWizard()
     api.open()
