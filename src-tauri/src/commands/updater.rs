@@ -34,6 +34,15 @@ pub struct UpdateMetadata {
     pub requested_channel: String,
 }
 
+/// A release asset as returned by the GitHub releases API.
+#[derive(Debug, Clone, Deserialize)]
+struct GithubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+}
+
 /// A public release as returned by the GitHub releases API.
 #[derive(Debug, Clone, Deserialize)]
 struct GithubRelease {
@@ -44,9 +53,11 @@ struct GithubRelease {
     prerelease: bool,
     draft: bool,
     published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<GithubReleaseAsset>,
 }
 
-/// GitHub release information for the Android in-app update check.
+/// GitHub release information for in-app update checks across Android and Desktop.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubUpdateMetadata {
@@ -58,6 +69,95 @@ pub struct GithubUpdateMetadata {
     pub published_at: Option<String>,
     pub current_version: String,
     pub update_available: bool,
+    /// Best-matching release asset name for the current OS, CPU arch, and distribution mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_name: Option<String>,
+    /// Direct download URL for the matched release asset (falls back to `release_url` in UI).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_size: Option<u64>,
+    /// Distribution channel label (e.g. `android-apk`, `windows-nsis`, `windows-portable`).
+    pub distribution: String,
+}
+
+fn current_distribution_label(os: &str, arch: &str, is_portable: bool, is_fdroid: bool) -> String {
+    match os {
+        "android" => {
+            if is_fdroid {
+                format!("android-fdroid-{arch}")
+            } else {
+                format!("android-apk-{arch}")
+            }
+        }
+        "windows" => {
+            if is_portable {
+                format!("windows-portable-{arch}")
+            } else {
+                format!("windows-nsis-{arch}")
+            }
+        }
+        other => format!("{other}-{arch}"),
+    }
+}
+
+fn select_platform_asset<'a>(
+    assets: &'a [GithubReleaseAsset],
+    os: &str,
+    arch: &str,
+    is_portable: bool,
+    is_fdroid: bool,
+) -> Option<&'a GithubReleaseAsset> {
+    let arch_tokens: &[&str] = match arch {
+        "aarch64" | "arm64" => &["arm64", "aarch64"],
+        "x86_64" | "amd64" => &["x86_64", "x64", "amd64"],
+        _ => &[],
+    };
+    let matches_arch = |lower: &str| {
+        arch_tokens.is_empty() || arch_tokens.iter().any(|tok| lower.contains(tok))
+    };
+
+    match os {
+        "android" => {
+            let apks: Vec<&GithubReleaseAsset> = assets
+                .iter()
+                .filter(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
+                .collect();
+            if is_fdroid {
+                apks.iter()
+                    .copied()
+                    .find(|a| {
+                        let l = a.name.to_ascii_lowercase();
+                        l.contains("fdroid") && matches_arch(&l)
+                    })
+                    .or_else(|| apks.into_iter().find(|a| matches_arch(&a.name.to_ascii_lowercase())))
+            } else {
+                apks.iter()
+                    .copied()
+                    .find(|a| {
+                        let l = a.name.to_ascii_lowercase();
+                        !l.contains("fdroid") && !l.contains("demo") && !l.contains("lite") && matches_arch(&l)
+                    })
+                    .or_else(|| apks.into_iter().find(|a| matches_arch(&a.name.to_ascii_lowercase())))
+            }
+        }
+        "windows" => assets.iter().find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            if !l.contains("windows") || !matches_arch(&l) {
+                return false;
+            }
+            if is_portable {
+                l.ends_with(".zip") && l.contains("portable")
+            } else {
+                l.ends_with(".exe") && (l.contains("setup") || l.contains("nsis"))
+            }
+        }),
+        "linux" => assets.iter().find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            l.contains("linux") && matches_arch(&l) && (l.ends_with(".tar.gz") || l.ends_with(".appimage"))
+        }),
+        _ => None,
+    }
 }
 
 fn github_release_version(release: &GithubRelease) -> Option<Version> {
@@ -520,9 +620,16 @@ pub async fn check_github_update(
         (Some(current), Some(latest)) => latest > current,
         _ => false,
     };
+    let is_portable = crate::portable::portable_data_dir().is_some();
+    let is_fdroid = cfg!(feature = "fdroid");
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let matched = select_platform_asset(&release.assets, os, arch, is_portable, is_fdroid);
+    let distribution = current_distribution_label(os, arch, is_portable, is_fdroid);
     log::info!(
-        "updater:github-check result version={latest_version} available={update_available} prerelease={}",
-        release.prerelease
+        "updater:github-check result version={latest_version} available={update_available} prerelease={} distribution={distribution} asset={:?}",
+        release.prerelease,
+        matched.map(|a| a.name.as_str())
     );
     Ok(GithubUpdateMetadata {
         version: latest_version.to_owned(),
@@ -533,6 +640,10 @@ pub async fn check_github_update(
         published_at: release.published_at,
         current_version,
         update_available,
+        asset_name: matched.map(|a| a.name.clone()),
+        download_url: matched.map(|a| a.browser_download_url.clone()),
+        asset_size: matched.map(|a| a.size),
+        distribution,
     })
 }
 
@@ -835,6 +946,7 @@ mod tests {
             prerelease,
             draft: false,
             published_at: None,
+            assets: Vec::new(),
         }
     }
 
@@ -869,5 +981,66 @@ mod tests {
     fn github_release_tags_are_compared_without_a_v_prefix() {
         assert!(parse_semver("v1.0.4").is_some());
         assert!(!is_strict_semver_upgrade("v1.0.4", "v1.0.3"));
+    }
+
+    #[test]
+    fn selects_matching_asset_by_os_arch_and_portable_mode() {
+        let assets = vec![
+            GithubReleaseAsset {
+                name: "Rayload-1.0.6-full-arm64.apk".into(),
+                browser_download_url: "https://cdn.test/full-arm64.apk".into(),
+                size: 25_000_000,
+            },
+            GithubReleaseAsset {
+                name: "Rayload-1.0.6-fdroid-arm64.apk".into(),
+                browser_download_url: "https://cdn.test/fdroid-arm64.apk".into(),
+                size: 24_000_000,
+            },
+            GithubReleaseAsset {
+                name: "Rayload-1.0.6-windows-x86_64-setup.exe".into(),
+                browser_download_url: "https://cdn.test/win-x64-setup.exe".into(),
+                size: 23_000_000,
+            },
+            GithubReleaseAsset {
+                name: "Rayload-1.0.6-windows-x86_64-portable.zip".into(),
+                browser_download_url: "https://cdn.test/win-x64-portable.zip".into(),
+                size: 23_500_000,
+            },
+            GithubReleaseAsset {
+                name: "Rayload-1.0.6-windows-arm64-setup.exe".into(),
+                browser_download_url: "https://cdn.test/win-arm64-setup.exe".into(),
+                size: 22_000_000,
+            },
+            GithubReleaseAsset {
+                name: "Rayload-1.0.6-windows-arm64-portable.zip".into(),
+                browser_download_url: "https://cdn.test/win-arm64-portable.zip".into(),
+                size: 22_500_000,
+            },
+        ];
+
+        assert_eq!(
+            select_platform_asset(&assets, "android", "aarch64", false, false).map(|a| a.name.as_str()),
+            Some("Rayload-1.0.6-full-arm64.apk")
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "android", "aarch64", false, true).map(|a| a.name.as_str()),
+            Some("Rayload-1.0.6-fdroid-arm64.apk")
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "windows", "x86_64", false, false).map(|a| a.name.as_str()),
+            Some("Rayload-1.0.6-windows-x86_64-setup.exe")
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "windows", "x86_64", true, false).map(|a| a.name.as_str()),
+            Some("Rayload-1.0.6-windows-x86_64-portable.zip")
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "windows", "aarch64", false, false).map(|a| a.name.as_str()),
+            Some("Rayload-1.0.6-windows-arm64-setup.exe")
+        );
+        assert_eq!(
+            select_platform_asset(&assets, "windows", "aarch64", true, false).map(|a| a.name.as_str()),
+            Some("Rayload-1.0.6-windows-arm64-portable.zip")
+        );
     }
 }
