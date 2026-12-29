@@ -279,3 +279,26 @@
     max-width: 100%;
   }
 }
+
+/* Accessibility & adaptive touch targets across narrow/mobile viewports and desktop keyboard navigation. */
+.form-preference button:focus-visible,
+.form-preference [tabindex]:focus-visible {
+  outline: 2px solid var(--m3-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .form-preference .n-button,
+  .form-preference .n-radio-button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .form-preference *,
+  .form-preference *::before,
+  .form-preference *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+}

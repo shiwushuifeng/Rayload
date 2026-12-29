@@ -696,7 +696,8 @@ pub async fn try_auto_fallback_on_error(
     app: &AppHandle,
     task: &crate::aria2::types::Aria2Task,
 ) -> bool {
-    if !is_network_fallback_error_code(task.error_code.as_deref()) {
+    // Only failed tasks qualify; policy pauses or user pauses never trigger mirror fallback.
+    if task.status != "error" || !is_network_fallback_error_code(task.error_code.as_deref()) {
         return false;
     }
     let Some(original_url) = extract_fallback_http_uri(task) else {

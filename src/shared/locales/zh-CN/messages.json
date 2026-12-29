@@ -1500,7 +1500,8 @@
     "port-label": "LAN 服务端口（1024–65535）",
     "port-save": "应用端口",
     "port-reset": "恢复 6767",
-    "port-saved": "LAN 端口已更新为 {port}"
+    "port-saved": "LAN 端口已更新为 {port}",
+    "windows-firewall-hint": "如果其他设备无法连接 Windows 端，请在 Windows Defender 防火墙中放行 Rayload 的 TCP 端口 {port}。"
   },
   "plugins": {
     "title": "插件管理",
@@ -1533,7 +1534,8 @@
     "permission-modify_headers-title": "自定义请求头",
     "permission-modify_headers-body": "该插件可伪造 User-Agent 与 Referer，用于绕过防盗链检查。",
     "permission-read_clipboard-title": "读取剪贴板",
-    "permission-read_clipboard-body": "该插件在运行时可读取剪贴板文本，请仅对信任的工具授权。"
+    "permission-read_clipboard-body": "该插件在运行时可读取剪贴板文本，请仅对信任的工具授权。",
+    "lite-unavailable": "当前 Lite 版本未内置插件运行时。如需导入并运行插件，请安装 Full 完整版。"
   },
   "legal": {
     "eula-title": "Rayload 用户使用协议",

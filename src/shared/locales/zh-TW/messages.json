@@ -1500,7 +1500,8 @@
     "port-label": "LAN 服務連接埠（1024–65535）",
     "port-save": "套用連接埠",
     "port-reset": "恢復 6767",
-    "port-saved": "LAN 連接埠已更新為 {port}"
+    "port-saved": "LAN 連接埠已更新為 {port}",
+    "windows-firewall-hint": "若其他裝置無法連線 Windows 端，請在 Windows Defender 防火牆中放行 Rayload 的 TCP 連接埠 {port}。"
   },
   "plugins": {
     "title": "Plugin management",
@@ -1533,7 +1534,8 @@
     "permission-modify_headers-title": "自訂請求標頭",
     "permission-modify_headers-body": "該外掛可偽造 User-Agent 與 Referer，用於繞過防盜鏈檢查。",
     "permission-read_clipboard-title": "讀取剪貼簿",
-    "permission-read_clipboard-body": "該外掛執行時可讀取剪貼簿文字，請僅對信任的工具授權。"
+    "permission-read_clipboard-body": "該外掛執行時可讀取剪貼簿文字，請僅對信任的工具授權。",
+    "lite-unavailable": "目前 Lite 版本未內建外掛執行環境。如需匯入並執行外掛，請安裝 Full 完整版。"
   },
   "legal": {
     "eula-title": "Rayload 使用者使用協議",

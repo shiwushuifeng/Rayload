@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { readFile } from '@tauri-apps/plugin-fs'
-import { NButton, NCard, NCheckbox, NIcon, NModal, NTag } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NIcon, NModal, NTag } from 'naive-ui'
 import {
   AddCircleOutline,
   CloudUploadOutline,
@@ -15,6 +15,7 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5'
 import { useAppMessage } from '@/composables/useAppMessage'
+import { useBuildInfoStore } from '@/stores/build'
 import { useTaskStore } from '@/stores/task'
 import { getErrorMessage } from '@shared/utils/errorMessage'
 import { bytesToSize } from '@shared/utils'
@@ -65,6 +66,7 @@ const PERMISSIONS: readonly PermissionKey[] = ['network', 'cookies', 'modify_hea
 
 const { t } = useI18n()
 const message = useAppMessage()
+const buildInfo = useBuildInfoStore()
 const taskStore = useTaskStore()
 const plugins = ref<PluginEntry[]>([])
 const loading = ref(false)
@@ -265,14 +267,18 @@ onMounted(load)
       <p>{{ t('plugins.description') }}</p>
     </header>
 
+    <NAlert v-if="!buildInfo.info.pluginEngine" type="warning" class="plugins-lite-alert" :show-icon="true">
+      {{ t('plugins.lite-unavailable') }}
+    </NAlert>
+
     <div class="plugins-toolbar">
-      <NButton type="primary" :loading="importing" @click="requestImport">
+      <NButton type="primary" :loading="importing" :disabled="!buildInfo.info.pluginEngine" @click="requestImport">
         <template #icon
           ><NIcon><CloudUploadOutline /></NIcon
         ></template>
         {{ t('plugins.import') }}
       </NButton>
-      <NButton secondary @click="installSample">
+      <NButton secondary :disabled="!buildInfo.info.pluginEngine" @click="installSample">
         <template #icon
           ><NIcon><AddCircleOutline /></NIcon
         ></template>
@@ -294,6 +300,18 @@ onMounted(load)
         <strong>{{ plugin.name }}</strong>
         <span>{{ plugin.description || t('plugins.no-description') }}</span>
         <code>{{ plugin.file }} · {{ bytesToSize(plugin.size) }}</code>
+        <div v-if="plugin.grantedPermissions.length > 0" class="plugin-perms-row">
+          <NTag
+            v-for="perm in plugin.grantedPermissions"
+            :key="perm"
+            size="tiny"
+            round
+            :bordered="false"
+            :type="severity(perm)"
+          >
+            {{ t(`plugins.permission-${perm}-title`) }}
+          </NTag>
+        </div>
       </div>
       <NTag size="small" :bordered="false" :type="plugin.kind === 'script' ? 'warning' : 'info'">
         {{ t(`plugins.type-${plugin.kind}`) }}

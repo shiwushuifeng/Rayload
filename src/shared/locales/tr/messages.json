@@ -1500,7 +1500,8 @@
     "port-label": "LAN port (1024–65535)",
     "port-save": "Save port",
     "port-reset": "Reset 6767",
-    "port-saved": "LAN port updated to {port}"
+    "port-saved": "LAN port updated to {port}",
+    "windows-firewall-hint": "If other devices cannot connect on Windows, allow inbound TCP port {port} for Rayload in Windows Defender Firewall."
   },
   "plugins": {
     "title": "Plugin management",
@@ -1533,7 +1534,8 @@
     "permission-modify_headers-title": "Customize request headers",
     "permission-modify_headers-body": "The plugin may change the User-Agent and Referer to bypass anti-hotlink checks.",
     "permission-read_clipboard-title": "Read the clipboard",
-    "permission-read_clipboard-body": "The plugin may read clipboard text while it is running. Only allow this for tools you trust."
+    "permission-read_clipboard-body": "The plugin may read clipboard text while it is running. Only allow this for tools you trust.",
+    "lite-unavailable": "Plugin runtime is disabled in this Lite build. Install the Full edition to import and run plugins."
   },
   "legal": {
     "eula-title": "Rayload User Agreement",

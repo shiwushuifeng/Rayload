@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import QRCode from 'qrcode'
-import { NButton, NCard, NColorPicker, NIcon, NInput, NInputNumber, NModal, NTag } from 'naive-ui'
+import { NAlert, NButton, NCard, NColorPicker, NIcon, NInput, NInputNumber, NModal, NTag } from 'naive-ui'
 import { CreateOutline, LinkOutline, ShieldCheckmarkOutline, TrashOutline, WifiOutline } from '@vicons/ionicons5'
 import { useLanStore, type LanPairingInfo, type PairResult } from '@/stores/lan'
 import { useAppMessage } from '@/composables/useAppMessage'
@@ -17,6 +17,7 @@ import {
 import { useLanWizard } from '@/composables/useLanWizard'
 import { getErrorMessage } from '@shared/utils/errorMessage'
 import { deviceArchLabel } from '@/composables/usePlatform'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { logger } from '@shared/logger'
 import { resolveDeviceAccent, resolveDeviceColor, setDeviceColor } from '@shared/utils/deviceColors'
 import LanConnectWizard from '@/components/lan/LanConnectWizard.vue'
@@ -29,6 +30,7 @@ interface HostCredentials {
 }
 
 const { t } = useI18n()
+const { isWindows } = usePlatformCapabilities()
 const lan = useLanStore()
 const message = useAppMessage()
 const pending = ref<PairResult | null>(null)
@@ -325,6 +327,9 @@ onBeforeUnmount(() => {
         <NTag v-if="hostConfigured" size="small" :bordered="false" type="success">
           {{ t('lan-devices.host-ready') }}
         </NTag>
+        <NAlert v-if="isWindows" type="info" style="margin-top: 10px" :show-icon="true">
+          {{ t('lan-devices.windows-firewall-hint', { port: hostPort }) }}
+        </NAlert>
 
         <div v-if="pairingInfo" class="lan-pairing">
           <div class="lan-pairing__qr">

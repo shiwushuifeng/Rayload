@@ -4,7 +4,7 @@ import { ref, computed, onMounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from 'vue-i18n'
 import { usePreferenceStore } from '@/stores/preference'
-import { usePlatform } from '@/composables/usePlatform'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { usePreferenceForm } from '@/composables/usePreferenceForm'
 import { usePreferenceNumericValidation } from '@/composables/usePreferenceNumericValidation'
 import { useSystemProxyDetect } from '@/composables/useSystemProxyDetect'
@@ -51,7 +51,7 @@ const { t } = useI18n()
 const { preferenceLabelWidth } = usePreferenceLabelWidth()
 const preferenceStore = usePreferenceStore()
 const message = useAppMessage()
-const { isAndroid } = usePlatform()
+const { isAndroid } = usePlatformCapabilities()
 const { constraint, configFieldProps, areConfigFieldsValid } = usePreferenceNumericValidation()
 
 const dnsOverHttpsOptions = computed(() => [
