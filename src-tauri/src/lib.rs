@@ -694,11 +694,20 @@ pub fn run() {
     let log_level = read_log_level();
     let log_control = log_policy::LogLevelControl::new(log_level);
     let log_filter = log_control.clone();
-    let log_targets = vec![tauri_plugin_log::Target::new(
-        tauri_plugin_log::TargetKind::LogDir {
+    let log_target_kind = match portable::portable_data_dir() {
+        Some(dir) => {
+            let log_dir = dir.join("logs");
+            let _ = std::fs::create_dir_all(&log_dir);
+            tauri_plugin_log::TargetKind::Folder {
+                path: log_dir,
+                file_name: Some("rayload".into()),
+            }
+        }
+        None => tauri_plugin_log::TargetKind::LogDir {
             file_name: Some("rayload".into()),
         },
-    )];
+    };
+    let log_targets = vec![tauri_plugin_log::Target::new(log_target_kind)];
     #[cfg(debug_assertions)]
     let log_targets = {
         let mut log_targets = log_targets;
