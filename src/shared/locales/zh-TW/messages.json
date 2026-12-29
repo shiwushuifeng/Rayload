@@ -1248,7 +1248,13 @@
     "piece-map-show": "展開",
     "piece-map-hide": "收起",
     "piece-map-empty": "暫無分片資料",
-    "piece-map-count": "{count} 個分片"
+    "piece-map-count": "{count} 個分片",
+    "view-mode": "任務檢視模式",
+    "view-cards": "卡片",
+    "view-table": "表格",
+    "task-progress": "進度",
+    "task-speed": "速度",
+    "actions": "操作"
   },
   "media": {
     "probing": "正在探測媒體",
@@ -1296,7 +1302,9 @@
     "lan-devices": "區域網路裝置",
     "plugins": "Plugins",
     "web-transfer": "Web 互傳",
-    "ai-download": "AI 下載"
+    "ai-download": "AI 下載",
+    "collapse-sidebar": "收合側邊欄",
+    "expand-sidebar": "展開側邊欄"
   },
   "extension": {
     "description": "接管下載，探索網頁媒體。",

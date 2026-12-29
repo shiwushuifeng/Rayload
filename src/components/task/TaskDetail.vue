@@ -84,6 +84,7 @@ const props = defineProps<{
   show: boolean
   task: Aria2Task | null
   files: Aria2File[]
+  docked?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -443,8 +444,10 @@ async function onFileRenamed() {
 <template>
   <NDrawer
     :show="show"
-    :width="drawerWidth"
+    :width="props.docked ? 420 : drawerWidth"
     placement="right"
+    :show-mask="!props.docked"
+    :mask-closable="!props.docked"
     :trap-focus="false"
     :block-scroll="false"
     @after-leave="taskStore.taskDetailClosing = false"

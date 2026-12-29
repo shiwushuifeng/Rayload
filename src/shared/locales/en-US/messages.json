@@ -1248,7 +1248,13 @@
     "piece-map-show": "Expand",
     "piece-map-hide": "Collapse",
     "piece-map-empty": "No piece data",
-    "piece-map-count": "{count} pieces"
+    "piece-map-count": "{count} pieces",
+    "view-mode": "Task view mode",
+    "view-cards": "Cards",
+    "view-table": "Table",
+    "task-progress": "Progress",
+    "task-speed": "Speed",
+    "actions": "Actions"
   },
   "media": {
     "probing": "Inspecting media",
@@ -1296,7 +1302,9 @@
     "lan-devices": "LAN devices",
     "plugins": "Plugins",
     "web-transfer": "Web Transfer",
-    "ai-download": "AI Download"
+    "ai-download": "AI Download",
+    "collapse-sidebar": "Collapse sidebar",
+    "expand-sidebar": "Expand sidebar"
   },
   "extension": {
     "description": "Send browser downloads to Rayload and discover web media.",

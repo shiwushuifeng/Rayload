@@ -513,9 +513,22 @@ pub fn set_title(app: &AppHandle, title: &str) -> tauri::Result<()> {
     }
     #[cfg(not(target_os = "linux"))]
     if let Some(tray) = app.tray_by_id("rayburst") {
-        tray.set_title(Some(title))?;
-        #[cfg(target_os = "macos")]
-        refresh_tray_icon(&tray)?;
+        #[cfg(target_os = "windows")]
+        {
+            let trimmed = title.trim();
+            let tooltip = if trimmed.is_empty() {
+                "Rayload".to_string()
+            } else {
+                format!("Rayload · {trimmed}")
+            };
+            tray.set_tooltip(Some(tooltip))?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            tray.set_title(Some(title))?;
+            #[cfg(target_os = "macos")]
+            refresh_tray_icon(&tray)?;
+        }
     }
     Ok(())
 }

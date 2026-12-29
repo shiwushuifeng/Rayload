@@ -239,8 +239,23 @@ function refreshAndroidOverlayActive(): void {
   androidOverlayActive.value =
     isAndroid.value && readAndroidFloatOrbEnabled() && readAndroidFloatOrbOverlayStatus() === 'granted'
 }
+const SIDEBAR_COLLAPSED_KEY = 'rayload.sidebar.collapsed.v1'
 const narrowNavigation = useMediaQuery('(max-width: 768px)')
 const compactNavigation = computed(() => isAndroid.value || narrowNavigation.value)
+const sidebarCollapsed = ref(false)
+try {
+  sidebarCollapsed.value = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+} catch {
+  sidebarCollapsed.value = false
+}
+function toggleSidebarCollapsed(): void {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed.value ? '1' : '0')
+  } catch {
+    // Ignore storage errors.
+  }
+}
 const mobileModalOpen = computed(() => isAndroid.value && appStore.addTaskVisible)
 const taskDestinations = useTaskDestinations()
 const { isItemVisible, visibleItems } = useNavigationVisibility()
@@ -1128,7 +1143,13 @@ watch(
 </script>
 
 <template>
-  <div id="container" :class="{ 'compact-navigation': compactNavigation }">
+  <div
+    id="container"
+    :class="{
+      'compact-navigation': compactNavigation,
+      'sidebar-collapsed': !compactNavigation && sidebarCollapsed,
+    }"
+  >
     <!-- Minimal progress bar during engine initialization / restart -->
     <Transition name="engine-slide">
       <div v-if="engineStore.isBusy" class="engine-banner">
@@ -1141,11 +1162,13 @@ watch(
     </div>
     <AppSidebar
       :compact="compactNavigation"
+      :collapsed="!compactNavigation && sidebarCollapsed"
       :trash-open="showTrash"
       :inert="mobileModalOpen"
       class="sidebar-slot"
       @show-about="openAbout"
       @show-trash="showTrash = true"
+      @toggle-collapse="toggleSidebarCollapsed"
     />
     <header
       class="page-header"
@@ -1523,6 +1546,13 @@ watch(
   .page-header {
     gap: 8px;
   }
+}
+#container.sidebar-collapsed {
+  --sidebar-width: 64px;
+}
+#container.sidebar-collapsed .sidebar-heading h2 {
+  opacity: 0;
+  pointer-events: none;
 }
 #container.compact-navigation {
   grid-template-columns: minmax(0, 1fr);

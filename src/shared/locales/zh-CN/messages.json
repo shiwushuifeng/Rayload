@@ -1248,7 +1248,13 @@
     "piece-map-show": "展开",
     "piece-map-hide": "收起",
     "piece-map-empty": "暂无分片数据",
-    "piece-map-count": "{count} 个分片"
+    "piece-map-count": "{count} 个分片",
+    "view-mode": "任务视图模式",
+    "view-cards": "卡片",
+    "view-table": "表格",
+    "task-progress": "进度",
+    "task-speed": "速度",
+    "actions": "操作"
   },
   "media": {
     "probing": "正在探测媒体",
@@ -1296,7 +1302,9 @@
     "lan-devices": "局域网设备",
     "plugins": "插件管理",
     "web-transfer": "Web 互传",
-    "ai-download": "AI 下载"
+    "ai-download": "AI 下载",
+    "collapse-sidebar": "收起侧边栏",
+    "expand-sidebar": "展开侧边栏"
   },
   "extension": {
     "description": "接管下载，发现网页媒体。",

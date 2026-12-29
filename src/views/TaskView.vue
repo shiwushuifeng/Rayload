@@ -12,15 +12,26 @@ import { remoteTaskToAria2, useLanStore } from '@/stores/lan'
 import { useTaskActions } from '@/composables/useTaskActions'
 
 import { NButton, NCheckbox, NIcon, useDialog } from 'naive-ui'
-import { CheckmarkDoneOutline, CloseOutline, PauseOutline, PlayOutline, TrashOutline } from '@vicons/ionicons5'
+import {
+  CheckmarkDoneOutline,
+  CloseOutline,
+  GridOutline,
+  ListOutline,
+  PauseOutline,
+  PlayOutline,
+  TrashOutline,
+} from '@vicons/ionicons5'
+import { useMediaQuery } from '@vueuse/core'
 import { useAppMessage } from '@/composables/useAppMessage'
 import { triggerHaptic } from '@/composables/useHaptics'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { isEngineReady } from '@/api/aria2'
 import { logger } from '@shared/logger'
 import { getErrorMessage } from '@shared/utils/errorMessage'
 import { TASK_STATUS } from '@shared/constants'
 import type { Aria2Task, TaskDeletionOptions } from '@shared/types'
 import TaskList from '@/components/task/TaskList.vue'
+import TaskTable from '@/components/task/TaskTable.vue'
 import TaskDetail from '@/components/task/TaskDetail.vue'
 import RemoteTaskDetail from '@/components/task/RemoteTaskDetail.vue'
 import TaskEmptyBrand from '@/components/task/TaskEmptyBrand.vue'
@@ -29,6 +40,30 @@ import HomeStatsBar from '@/components/task/HomeStatsBar.vue'
 const props = withDefaults(defineProps<{ status?: string }>(), { status: 'all' })
 
 const { t } = useI18n()
+const { isDesktop } = usePlatformCapabilities()
+const isWideDesktop = useMediaQuery('(min-width: 1080px)')
+const TASK_VIEW_MODE_KEY = 'rayload.task-view-mode.v1'
+const desktopViewMode = ref<'card' | 'table'>('card')
+try {
+  const savedMode = window.localStorage.getItem(TASK_VIEW_MODE_KEY)
+  if (savedMode === 'table' || savedMode === 'card') {
+    desktopViewMode.value = savedMode
+  } else if (isDesktop.value) {
+    desktopViewMode.value = 'table'
+  }
+} catch {
+  // Ignore storage errors.
+}
+function setDesktopViewMode(mode: 'card' | 'table'): void {
+  desktopViewMode.value = mode
+  try {
+    window.localStorage.setItem(TASK_VIEW_MODE_KEY, mode)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+const useTableView = computed(() => isDesktop.value && desktopViewMode.value === 'table')
+const dockedDetail = computed(() => isDesktop.value && isWideDesktop.value)
 const taskStore = useTaskStore()
 const preferenceStore = usePreferenceStore()
 const lan = useLanStore()
@@ -44,6 +79,7 @@ const remoteTasks = computed(() => {
           : task.status === (scope === 'failed' ? 'error' : 'complete'),
     )
 })
+const allVisibleTasks = computed<Aria2Task[]>(() => [...taskStore.taskList, ...remoteTasks.value])
 const showEmptyState = computed(() => taskStore.isCurrentListEmpty && remoteTasks.value.length === 0)
 const dialog = useDialog()
 const message = useAppMessage()
@@ -331,9 +367,55 @@ function deleteTask(task: Aria2Task): void {
     </Transition>
     <div class="panel-body">
       <TaskEmptyBrand :show="showEmptyState" :show-logo="preferenceStore.config.showLogoWhenEmpty" />
-      <div class="panel-content" :class="{ 'panel-content--selecting': taskStore.selectionMode }">
-        <HomeStatsBar v-if="!showEmptyState && !taskStore.selectionMode" class="task-home-stats" />
+      <div
+        class="panel-content"
+        :class="{
+          'panel-content--selecting': taskStore.selectionMode,
+          'panel-content--docked-detail': dockedDetail && taskStore.taskDetailVisible,
+        }"
+      >
+        <div v-if="!showEmptyState && !taskStore.selectionMode" class="task-top-strip">
+          <HomeStatsBar class="task-home-stats" />
+          <div v-if="isDesktop" class="task-view-switcher" role="group" :aria-label="t('task.view-mode')">
+            <NButton
+              size="small"
+              :type="!useTableView ? 'primary' : 'default'"
+              :quaternary="useTableView"
+              :secondary="!useTableView"
+              :aria-pressed="!useTableView"
+              @click="setDesktopViewMode('card')"
+            >
+              <template #icon><NIcon><GridOutline /></NIcon></template>
+              {{ t('task.view-cards') }}
+            </NButton>
+            <NButton
+              size="small"
+              :type="useTableView ? 'primary' : 'default'"
+              :quaternary="!useTableView"
+              :secondary="useTableView"
+              :aria-pressed="useTableView"
+              @click="setDesktopViewMode('table')"
+            >
+              <template #icon><NIcon><ListOutline /></NIcon></template>
+              {{ t('task.view-table') }}
+            </NButton>
+          </div>
+        </div>
+        <TaskTable
+          v-if="useTableView && !showEmptyState"
+          :tasks="allVisibleTasks"
+          :active-gid="taskStore.currentTaskItem?.gid"
+          @pause="pauseTask"
+          @resume="resumeTask"
+          @retry="handleRetryTask"
+          @delete="deleteTask"
+          @copy-link="handleCopyLink"
+          @show-info="handleShowInfo"
+          @folder="handleShowInFolder"
+          @checksum="handleVerifyChecksum"
+        />
         <TaskList
+          v-else
           :remote-tasks="remoteTasks"
           @pause="pauseTask"
           @resume="resumeTask"
@@ -391,6 +473,7 @@ function deleteTask(task: Aria2Task): void {
       :show="taskStore.taskDetailVisible"
       :task="taskStore.currentTaskItem"
       :files="taskStore.currentTaskFiles"
+      :docked="dockedDetail"
       @close="taskStore.hideTaskDetail()"
       @pause="pauseTask"
       @resume="resumeTask"
@@ -452,14 +535,31 @@ function deleteTask(task: Aria2Task): void {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+  transition: margin-right 200ms var(--task-motion-ease);
 }
-.task-home-stats {
-  /* Match the task list cap so the tiles and the cards share one column. */
+.panel-content--docked-detail {
+  margin-right: 420px;
+}
+.task-top-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   max-width: 1120px;
   margin: 10px auto 4px;
   padding-inline: var(--content-gutter, 16px);
   box-sizing: border-box;
+}
+.task-home-stats {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-view-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .panel-content--selecting {
   padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));

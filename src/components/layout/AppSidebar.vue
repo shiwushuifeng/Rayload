@@ -6,6 +6,8 @@ import { useI18n } from 'vue-i18n'
 import MTooltip from '@/components/common/MTooltip.vue'
 import { NIcon } from 'naive-ui'
 import {
+  ChevronBackOutline,
+  ChevronForwardOutline,
   InformationCircleOutline,
   ExtensionPuzzleOutline,
   SettingsOutline,
@@ -27,9 +29,9 @@ import { usePlatform } from '@/composables/usePlatform'
 import { useNavigationVisibility } from '@/composables/useNavigationVisibility'
 import { useAppMessage } from '@/composables/useAppMessage'
 
-const props = defineProps<{ compact?: boolean; trashOpen?: boolean }>()
+const props = defineProps<{ compact?: boolean; collapsed?: boolean; trashOpen?: boolean }>()
 
-const emit = defineEmits<{ 'show-about': []; 'show-trash': [] }>()
+const emit = defineEmits<{ 'show-about': []; 'show-trash': []; 'toggle-collapse': [] }>()
 const { t } = useI18n()
 const route = useRoute()
 const taskDestinations = useTaskDestinations()
@@ -78,7 +80,7 @@ function enterKeepAwake(): void {
 <template>
   <nav
     class="sidebar"
-    :class="{ compact: props.compact, counts: preferences.config.sidebarTaskCounts }"
+    :class="{ compact: props.compact, collapsed: !props.compact && props.collapsed, counts: preferences.config.sidebarTaskCounts }"
     :aria-label="t('app.task-list')"
   >
     <div class="sidebar-scopes">
@@ -240,6 +242,26 @@ function enterKeepAwake(): void {
         </template>
         {{ t('navigation.about') }}
       </MTooltip>
+      <MTooltip v-if="!props.compact" placement="right">
+        <template #trigger>
+          <button
+            type="button"
+            class="sidebar-item sidebar-collapse-btn"
+            :aria-label="props.collapsed ? t('navigation.expand-sidebar') : t('navigation.collapse-sidebar')"
+            :aria-expanded="!props.collapsed"
+            @click="emit('toggle-collapse')"
+          >
+            <NIcon :size="18" aria-hidden="true">
+              <ChevronForwardOutline v-if="props.collapsed" />
+              <ChevronBackOutline v-else />
+            </NIcon>
+            <span class="sidebar-label">{{
+              props.collapsed ? t('navigation.expand-sidebar') : t('navigation.collapse-sidebar')
+            }}</span>
+          </button>
+        </template>
+        {{ props.collapsed ? t('navigation.expand-sidebar') : t('navigation.collapse-sidebar') }}
+      </MTooltip>
     </div>
   </nav>
 </template>
@@ -305,6 +327,14 @@ function enterKeepAwake(): void {
 }
 .keep-awake-item:hover {
   color: var(--m3-primary);
+}
+.sidebar.collapsed .sidebar-item {
+  justify-content: center;
+  padding: 8px;
+  gap: 0;
+}
+.sidebar.collapsed .sidebar-label {
+  display: none;
 }
 .sidebar-item:focus-visible {
   outline: 2px solid var(--m3-primary);

@@ -1248,7 +1248,13 @@
     "piece-map-show": "Expand",
     "piece-map-hide": "Collapse",
     "piece-map-empty": "No piece data",
-    "piece-map-count": "{count} pieces"
+    "piece-map-count": "{count} pieces",
+    "view-mode": "Task view mode",
+    "view-cards": "Cards",
+    "view-table": "Table",
+    "task-progress": "Progress",
+    "task-speed": "Speed",
+    "actions": "Actions"
   },
   "media": {
     "probing": "미디어 분석 중",
@@ -1296,7 +1302,9 @@
     "lan-devices": "LAN devices",
     "plugins": "Plugins",
     "web-transfer": "Web Transfer",
-    "ai-download": "AI 다운로드"
+    "ai-download": "AI 다운로드",
+    "collapse-sidebar": "Collapse sidebar",
+    "expand-sidebar": "Expand sidebar"
   },
   "extension": {
     "description": "브라우저 다운로드를 Rayload로 보내고 웹 미디어를 찾아보세요.",
