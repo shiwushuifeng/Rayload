@@ -557,6 +557,406 @@ fn select_verified_web_candidates(
     )
 }
 
+const DIRECT_FILE_EXTENSIONS: &[&str] = &[
+    "exe", "msi", "msix", "zip", "7z", "apk", "iso", "img", "dmg", "pkg", "deb", "rpm",
+    "appimage", "tar.gz", "tgz", "tar.xz", "tar.zst", "whl",
+];
+
+fn detect_download_extension(filename: &str) -> Option<&'static str> {
+    let lower = filename.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || lower.ends_with(".sha256")
+        || lower.ends_with(".sha512")
+        || lower.ends_with(".md5")
+        || lower.ends_with(".sig")
+        || lower.ends_with(".asc")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".md")
+    {
+        return None;
+    }
+    for ext in DIRECT_FILE_EXTENSIONS {
+        if lower.ends_with(&format!(".{ext}")) {
+            return Some(*ext);
+        }
+    }
+    None
+}
+
+fn push_release_assets_from_list(
+    out: &mut Vec<Value>,
+    full_name: &str,
+    repo_desc: &str,
+    releases: &[Value],
+    max_assets: usize,
+) {
+    let mut seen_urls = std::collections::HashSet::new();
+    let mut added = 0usize;
+    for rel in releases {
+        if rel.get("draft").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let tag = rel
+            .get("tag_name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(assets) = rel.get("assets").and_then(Value::as_array) else {
+            continue;
+        };
+        for asset in assets {
+            if added >= max_assets {
+                return;
+            }
+            let name = asset
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let dl_url = asset
+                .get("browser_download_url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty() || dl_url.is_empty() || !seen_urls.insert(dl_url.to_string()) {
+                continue;
+            }
+            let ext = name.rsplit('.').next().unwrap_or("file").to_ascii_lowercase();
+            if matches!(ext.as_str(), "sha256" | "sha512" | "sig" | "asc" | "txt" | "md") {
+                continue;
+            }
+            out.push(json!({
+                "name": format!("{full_name} · {name}"),
+                "filename": name,
+                "type": ext,
+                "version": tag,
+                "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                "description": repo_desc,
+                "url": dl_url,
+                "isPage": false
+            }));
+            added += 1;
+        }
+    }
+}
+
+async fn fetch_github_repo_releases(
+    full_name: &str,
+    repo_desc: &str,
+    bearer_source: Option<&Value>,
+    timeout: Duration,
+    max_assets: usize,
+) -> Vec<Value> {
+    // Query the 5 most recent releases (including pre-releases) so projects
+    // whose latest stable release lacks a Windows/ARM64 package still surface
+    // matching pre-release direct assets (e.g. Rayload v1.0.6-beta.x).
+    let rel_url = format!("https://api.github.com/repos/{full_name}/releases?per_page=5");
+    let mut rel_entry = bearer_source.cloned().unwrap_or_else(|| json!({}));
+    if let Some(obj) = rel_entry.as_object_mut() {
+        obj.insert("url".into(), Value::String(rel_url));
+    }
+    let mut out = Vec::new();
+    if let Ok(rel_raw) = fetch_entry(&rel_entry, "", None, timeout, false).await {
+        if let Ok(Value::Array(releases)) = serde_json::from_str::<Value>(&rel_raw) {
+            push_release_assets_from_list(&mut out, full_name, repo_desc, &releases, max_assets);
+        }
+    }
+    out
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum OpenSourceHostKind {
+    GitHub(String),
+    Gitee(String),
+    GitLab { host: String, project_path: String },
+    Codeberg(String),
+    SourceForge(String),
+    GenericPage,
+}
+
+fn classify_open_source_url(raw_url: &str) -> Option<OpenSourceHostKind> {
+    let parsed = Url::parse(raw_url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = parsed
+        .path_segments()
+        .map(|s| s.filter(|p| !p.is_empty()).collect())
+        .unwrap_or_default();
+
+    if host == "github.com" || host == "www.github.com" {
+        if segs.len() >= 2
+            && !matches!(
+                segs[0],
+                "topics" | "search" | "explore" | "orgs" | "users" | "settings" | "marketplace"
+            )
+        {
+            return Some(OpenSourceHostKind::GitHub(format!("{}/{}", segs[0], segs[1])));
+        }
+        return Some(OpenSourceHostKind::GenericPage);
+    }
+    if host == "gitee.com" || host == "www.gitee.com" {
+        if segs.len() >= 2 && !matches!(segs[0], "explore" | "search" | "organizations") {
+            return Some(OpenSourceHostKind::Gitee(format!("{}/{}", segs[0], segs[1])));
+        }
+        return Some(OpenSourceHostKind::GenericPage);
+    }
+    if host == "codeberg.org" {
+        if segs.len() >= 2 {
+            return Some(OpenSourceHostKind::Codeberg(format!("{}/{}", segs[0], segs[1])));
+        }
+        return Some(OpenSourceHostKind::GenericPage);
+    }
+    if host == "gitlab.com" || parsed.path().contains("/-/releases") {
+        let stop = segs.iter().position(|s| *s == "-").unwrap_or(segs.len());
+        if stop >= 2 {
+            return Some(OpenSourceHostKind::GitLab {
+                host,
+                project_path: segs[..stop].join("/"),
+            });
+        }
+        return Some(OpenSourceHostKind::GenericPage);
+    }
+    if host == "sourceforge.net" || host == "www.sourceforge.net" {
+        if segs.len() >= 2 && segs[0] == "projects" {
+            return Some(OpenSourceHostKind::SourceForge(segs[1].to_string()));
+        }
+        return Some(OpenSourceHostKind::GenericPage);
+    }
+    Some(OpenSourceHostKind::GenericPage)
+}
+
+fn parse_gitlab_release_entries(raw: &str, project_path: &str, max_assets: usize) -> Vec<Value> {
+    let Ok(Value::Array(releases)) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for rel in releases {
+        let tag = rel.get("tag_name").and_then(Value::as_str).unwrap_or("");
+        let Some(links) = rel.pointer("/assets/links").and_then(Value::as_array) else {
+            continue;
+        };
+        for link in links {
+            if out.len() >= max_assets {
+                return out;
+            }
+            let name = link.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let dl_url = link
+                .get("direct_asset_url")
+                .or_else(|| link.get("url"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if dl_url.is_empty() {
+                continue;
+            }
+            let filename = Url::parse(dl_url)
+                .ok()
+                .and_then(|u| u.path_segments().and_then(|s| s.last().map(str::to_string)))
+                .unwrap_or_else(|| name.to_string());
+            let ext = detect_download_extension(&filename)
+                .or_else(|| detect_download_extension(name))
+                .unwrap_or("file");
+            out.push(json!({
+                "name": format!("{project_path} · {}", if name.is_empty() { &filename } else { name }),
+                "filename": filename,
+                "type": ext,
+                "version": tag,
+                "size": 0,
+                "description": format!("GitLab release {tag}"),
+                "url": dl_url,
+                "isPage": false
+            }));
+        }
+    }
+    out
+}
+
+fn parse_sourceforge_best_release(raw: &str, project: &str) -> Vec<Value> {
+    let Ok(doc) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push_entry = |entry: &Value, label: &str| {
+        let url = entry.get("url").and_then(Value::as_str).unwrap_or("").trim();
+        let raw_name = entry
+            .get("filename")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let filename = raw_name.rsplit('/').next().unwrap_or(raw_name).trim();
+        if url.is_empty() || filename.is_empty() || !seen.insert(url.to_string()) {
+            return;
+        }
+        let ext = detect_download_extension(filename).unwrap_or("file");
+        out.push(json!({
+            "name": format!("{project} ({label}) · {filename}"),
+            "filename": filename,
+            "type": ext,
+            "version": "",
+            "size": entry.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+            "description": format!("SourceForge {label} release"),
+            "url": url,
+            "isPage": false
+        }));
+    };
+    if let Some(platforms) = doc.get("platform_releases").and_then(Value::as_object) {
+        for (plat, entry) in platforms {
+            push_entry(entry, plat);
+        }
+    }
+    if let Some(release) = doc.get("release") {
+        push_entry(release, "default");
+    }
+    out
+}
+
+fn extract_direct_download_links_from_html(
+    base_url: &str,
+    html: &str,
+    max_items: usize,
+) -> Vec<Value> {
+    let Ok(base) = Url::parse(base_url) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut cursor = html;
+    while out.len() < max_items {
+        let Some(href_pos) = cursor.find("href=") else {
+            break;
+        };
+        cursor = &cursor[href_pos + 5..];
+        let quote = match cursor.as_bytes().first() {
+            Some(b'"') => '"',
+            Some(b'\'') => '\'',
+            _ => continue,
+        };
+        cursor = &cursor[1..];
+        let Some(end) = cursor.find(quote) else {
+            break;
+        };
+        let raw_href = cursor[..end].replace("&amp;", "&");
+        cursor = &cursor[end + 1..];
+        let Ok(resolved) = base.join(raw_href.trim()) else {
+            continue;
+        };
+        if !matches!(resolved.scheme(), "https" | "http") {
+            continue;
+        }
+        let filename = resolved
+            .path_segments()
+            .and_then(|s| s.last())
+            .and_then(|seg| urlencoding::decode(seg).ok())
+            .map(|s| s.into_owned())
+            .unwrap_or_default();
+        let Some(ext) = detect_download_extension(&filename) else {
+            continue;
+        };
+        let url_str = resolved.to_string();
+        if !seen.insert(url_str.clone()) {
+            continue;
+        }
+        out.push(json!({
+            "name": filename,
+            "filename": filename,
+            "type": ext,
+            "version": "",
+            "size": 0,
+            "description": format!("Direct file extracted from {}", base.host_str().unwrap_or("")),
+            "url": url_str,
+            "isPage": false
+        }));
+    }
+    out
+}
+
+/// Expands up to 3 top webpage candidates one hop deeper into real direct
+/// download assets across GitHub, Gitee, GitLab, Codeberg/Gitea, SourceForge,
+/// F-Droid, official download pages, and mirror directory listings.
+async fn expand_page_candidates(
+    candidates: &[Value],
+    timeout: Duration,
+    max_pages: usize,
+) -> Vec<Value> {
+    let hop_timeout = timeout.min(Duration::from_secs(6));
+    let mut expanded = Vec::new();
+    let mut inspected = 0usize;
+    let mut seen_targets = std::collections::HashSet::new();
+
+    for cand in candidates {
+        if inspected >= max_pages {
+            break;
+        }
+        if cand.get("isPage").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(url) = cand.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(kind) = classify_open_source_url(url) else {
+            continue;
+        };
+        let dedup_key = format!("{kind:?}");
+        if !seen_targets.insert(if matches!(kind, OpenSourceHostKind::GenericPage) {
+            url.to_string()
+        } else {
+            dedup_key
+        }) {
+            continue;
+        }
+        inspected += 1;
+        let desc = cand
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+
+        match kind {
+            OpenSourceHostKind::GitHub(repo) => {
+                expanded.extend(fetch_github_repo_releases(&repo, desc, None, hop_timeout, 8).await);
+            }
+            OpenSourceHostKind::Gitee(repo) => {
+                let api_url = format!(
+                    "https://gitee.com/api/v5/repos/{repo}/releases?per_page=5&direction=desc"
+                );
+                if let Ok(raw) = fetch_entry(&json!({ "url": api_url }), "", None, hop_timeout, false).await {
+                    if let Ok(Value::Array(releases)) = serde_json::from_str::<Value>(&raw) {
+                        push_release_assets_from_list(&mut expanded, &repo, desc, &releases, 8);
+                    }
+                }
+            }
+            OpenSourceHostKind::Codeberg(repo) => {
+                let api_url = format!("https://codeberg.org/api/v1/repos/{repo}/releases?limit=5");
+                if let Ok(raw) = fetch_entry(&json!({ "url": api_url }), "", None, hop_timeout, false).await {
+                    if let Ok(Value::Array(releases)) = serde_json::from_str::<Value>(&raw) {
+                        push_release_assets_from_list(&mut expanded, &repo, desc, &releases, 8);
+                    }
+                }
+            }
+            OpenSourceHostKind::GitLab { host, project_path } => {
+                let encoded = urlencoding::encode(&project_path);
+                let api_url = format!("https://{host}/api/v4/projects/{encoded}/releases?per_page=3");
+                if let Ok(raw) = fetch_entry(&json!({ "url": api_url }), "", None, hop_timeout, false).await {
+                    expanded.extend(parse_gitlab_release_entries(&raw, &project_path, 8));
+                }
+            }
+            OpenSourceHostKind::SourceForge(project) => {
+                let api_url = format!("https://sourceforge.net/projects/{project}/best_release.json");
+                if let Ok(raw) = fetch_entry(&json!({ "url": api_url }), "", None, hop_timeout, false).await {
+                    expanded.extend(parse_sourceforge_best_release(&raw, &project));
+                }
+            }
+            OpenSourceHostKind::GenericPage => {
+                if let Ok(html) = fetch_entry(&json!({ "url": url }), "", None, hop_timeout, false).await {
+                    expanded.extend(extract_direct_download_links_from_html(url, &html, 8));
+                }
+            }
+        }
+    }
+    expanded
+}
+
 async fn search_github_releases(
     query: &str,
     bearer_source: Option<&Value>,
@@ -601,12 +1001,9 @@ async fn search_github_releases(
             raw_desc.to_string()
         };
         let html_url = repo.get("html_url").and_then(Value::as_str).unwrap_or("");
-        let rel_url = format!("https://api.github.com/repos/{full_name}/releases/latest");
-        let mut rel_entry = bearer_source.cloned().unwrap_or_else(|| json!({}));
-        if let Some(obj) = rel_entry.as_object_mut() {
-            obj.insert("url".into(), Value::String(rel_url));
-        }
-        let Ok(rel_raw) = fetch_entry(&rel_entry, "", None, timeout, false).await else {
+        let assets =
+            fetch_github_repo_releases(full_name, &repo_desc, bearer_source, timeout, 8).await;
+        if assets.is_empty() {
             if !html_url.is_empty() {
                 flattened.push(json!({
                     "name": full_name,
@@ -619,42 +1016,8 @@ async fn search_github_releases(
                     "isPage": true
                 }));
             }
-            continue;
-        };
-        let Ok(rel_json) = serde_json::from_str::<Value>(&rel_raw) else {
-            continue;
-        };
-        let tag = rel_json
-            .get("tag_name")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let Some(assets) = rel_json.get("assets").and_then(Value::as_array) else {
-            continue;
-        };
-        for asset in assets.iter().take(8) {
-            let name = asset.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            let dl_url = asset
-                .get("browser_download_url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim();
-            if name.is_empty() || dl_url.is_empty() {
-                continue;
-            }
-            let ext = name.rsplit('.').next().unwrap_or("file").to_ascii_lowercase();
-            if matches!(ext.as_str(), "sha256" | "sha512" | "sig" | "asc" | "txt" | "md") {
-                continue;
-            }
-            flattened.push(json!({
-                "name": format!("{full_name} · {name}"),
-                "filename": name,
-                "type": ext,
-                "version": tag,
-                "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
-                "description": repo_desc,
-                "url": dl_url,
-                "isPage": false
-            }));
+        } else {
+            flattened.extend(assets);
         }
     }
     Ok(flattened)
@@ -1103,6 +1466,10 @@ async fn run_ai_web_search(
         search_web_internet(query, timeout, 8),
     );
     let mut raw_candidates = gh_res.unwrap_or_default();
+    // One-hop direct-link expansion across GitHub, Gitee, GitLab, Codeberg,
+    // SourceForge, F-Droid, official download pages, and mirror directories.
+    let expanded_direct = expand_page_candidates(&web_candidates, timeout, 3).await;
+    raw_candidates.extend(expanded_direct);
     raw_candidates.extend(web_candidates);
     if raw_candidates.is_empty() {
         return Ok("[]".into());
@@ -1967,5 +2334,68 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["name"], "Termux");
         assert_eq!(items[0]["url"], "https://f-droid.org/packages/com.termux/");
+    }
+
+    #[test]
+    fn classifies_open_source_hosts_for_direct_link_expansion() {
+        assert_eq!(
+            classify_open_source_url("https://github.com/shiwushuifeng/Rayload/releases"),
+            Some(OpenSourceHostKind::GitHub("shiwushuifeng/Rayload".into()))
+        );
+        assert_eq!(
+            classify_open_source_url("https://gitee.com/foo/bar/releases"),
+            Some(OpenSourceHostKind::Gitee("foo/bar".into()))
+        );
+        assert_eq!(
+            classify_open_source_url("https://gitlab.com/group/sub/proj/-/releases"),
+            Some(OpenSourceHostKind::GitLab {
+                host: "gitlab.com".into(),
+                project_path: "group/sub/proj".into()
+            })
+        );
+        assert_eq!(
+            classify_open_source_url("https://codeberg.org/org/tool"),
+            Some(OpenSourceHostKind::Codeberg("org/tool".into()))
+        );
+        assert_eq!(
+            classify_open_source_url("https://sourceforge.net/projects/sevenzip/files/"),
+            Some(OpenSourceHostKind::SourceForge("sevenzip".into()))
+        );
+        assert_eq!(
+            classify_open_source_url("https://www.debian.org/distrib/"),
+            Some(OpenSourceHostKind::GenericPage)
+        );
+    }
+
+    #[test]
+    fn parses_gitlab_and_sourceforge_and_html_direct_download_links() {
+        let gl = r#"[{"tag_name":"v2.0","assets":{"links":[{"name":"app-win64.exe","direct_asset_url":"https://gitlab.com/g/p/-/releases/v2.0/downloads/app-win64.exe"}]}}]"#;
+        let gl_items = parse_gitlab_release_entries(gl, "g/p", 5);
+        assert_eq!(gl_items.len(), 1);
+        assert_eq!(gl_items[0]["filename"], "app-win64.exe");
+        assert_eq!(gl_items[0]["isPage"], Value::Bool(false));
+
+        let sf = r#"{"platform_releases":{"windows":{"filename":"/7z2409-x64.exe","url":"https://sourceforge.net/projects/sevenzip/files/7z2409-x64.exe/download","bytes":1600000}}}"#;
+        let sf_items = parse_sourceforge_best_release(sf, "sevenzip");
+        assert_eq!(sf_items.len(), 1);
+        assert_eq!(sf_items[0]["filename"], "7z2409-x64.exe");
+        assert_eq!(sf_items[0]["size"], 1600000);
+
+        let html = r##"
+          <a href="debian-13.0.0-amd64-netinst.iso">Debian ISO</a>
+          <a href="debian-13.0.0-amd64-netinst.iso.sha256">Checksum</a>
+          <a href="https://f-droid.org/repo/com.termux_118.apk">Termux APK</a>
+        "##;
+        let html_items = extract_direct_download_links_from_html(
+            "https://mirrors.ustc.edu.cn/debian-cd/current/amd64/iso-cd/",
+            html,
+            5,
+        );
+        assert_eq!(html_items.len(), 2);
+        assert_eq!(
+            html_items[0]["url"],
+            "https://mirrors.ustc.edu.cn/debian-cd/current/amd64/iso-cd/debian-13.0.0-amd64-netinst.iso"
+        );
+        assert_eq!(html_items[1]["url"], "https://f-droid.org/repo/com.termux_118.apk");
     }
 }
