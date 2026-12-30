@@ -421,25 +421,46 @@ pub fn add(
 }
 
 /// Resolves `all`, an exact GID or a GID prefix into tasks.
+pub(crate) fn select_tasks(
+    tasks: Vec<Aria2Task>,
+    selector: &str,
+) -> Result<Vec<Aria2Task>, String> {
+    let selector = selector.trim();
+    if selector.is_empty() {
+        return Err("task selector cannot be empty".into());
+    }
+    if selector.eq_ignore_ascii_case("all") {
+        return Ok(tasks);
+    }
+    if let Some(exact) = tasks.iter().find(|task| task.gid == selector).cloned() {
+        return Ok(vec![exact]);
+    }
+    if selector.len() < 4 {
+        return Err(format!("no task matches '{selector}'"));
+    }
+    let matches: Vec<Aria2Task> = tasks
+        .into_iter()
+        .filter(|task| task.gid.starts_with(selector))
+        .collect();
+    match matches.len() {
+        0 => Err(format!("no task matches '{selector}'")),
+        1 => Ok(matches),
+        count => {
+            let sample: Vec<&str> = matches.iter().take(5).map(|t| t.gid.as_str()).collect();
+            Err(format!(
+                "ambiguous selector '{selector}' matches {count} tasks ({}); use a longer prefix or exact GID",
+                sample.join(", ")
+            ))
+        }
+    }
+}
+
 pub(crate) fn resolve_targets(
     settings: &Settings,
     selector: &str,
 ) -> Result<Vec<Aria2Task>, String> {
-    let selector = selector.trim();
     let tasks = fetch_tasks(settings)?;
-    if selector.eq_ignore_ascii_case("all") {
-        return Ok(tasks);
-    }
-    let matches: Vec<Aria2Task> = tasks
-        .into_iter()
-        .filter(|task| {
-            task.gid == selector || (selector.len() >= 4 && task.gid.starts_with(selector))
-        })
-        .collect();
-    if matches.is_empty() {
-        return Err(format!("no task matches '{selector}'"));
-    }
-    Ok(matches)
+    select_tasks(tasks, selector)
 }
 
 fn is_final_status(status: &str) -> bool {
@@ -1313,19 +1334,62 @@ fn classify_rpc_error(message: &str) -> String {
     message.to_string()
 }
 
-fn fetch_tasks(settings: &Settings) -> Result<Vec<Aria2Task>, String> {
-    let mut tasks: Vec<Aria2Task> = rpc_call(settings, "aria2.tellActive", vec![])?;
-    tasks.extend(rpc_call::<Vec<Aria2Task>>(
-        settings,
-        "aria2.tellWaiting",
-        vec![json!(0), json!(1000)],
-    )?);
-    tasks.extend(rpc_call::<Vec<Aria2Task>>(
-        settings,
-        "aria2.tellStopped",
-        vec![json!(0), json!(200)],
-    )?);
+const WAITING_PAGE_SIZE: usize = 1000;
+const STOPPED_PAGE_SIZE: usize = 200;
+
+fn collect_paginated_tasks<FA, FW, FS>(
+    mut fetch_active: FA,
+    mut fetch_waiting: FW,
+    mut fetch_stopped: FS,
+) -> Result<Vec<Aria2Task>, String>
+where
+    FA: FnMut() -> Result<Vec<Aria2Task>, String>,
+    FW: FnMut(usize, usize) -> Result<Vec<Aria2Task>, String>,
+    FS: FnMut(usize, usize) -> Result<Vec<Aria2Task>, String>,
+{
+    let mut seen = std::collections::HashSet::new();
+    let mut tasks = Vec::new();
+    let mut push_unique = |batch: Vec<Aria2Task>| {
+        for task in batch {
+            if seen.insert(task.gid.clone()) {
+                tasks.push(task);
+            }
+        }
+    };
+
+    push_unique(fetch_active()?);
+
+    let mut offset = 0usize;
+    loop {
+        let page = fetch_waiting(offset, WAITING_PAGE_SIZE)?;
+        let count = page.len();
+        push_unique(page);
+        if count < WAITING_PAGE_SIZE {
+            break;
+        }
+        offset = offset.saturating_add(count);
+    }
+
+    let mut offset = 0usize;
+    loop {
+        let page = fetch_stopped(offset, STOPPED_PAGE_SIZE)?;
+        let count = page.len();
+        push_unique(page);
+        if count < STOPPED_PAGE_SIZE {
+            break;
+        }
+        offset = offset.saturating_add(count);
+    }
+
     Ok(tasks)
+}
+
+fn fetch_tasks(settings: &Settings) -> Result<Vec<Aria2Task>, String> {
+    collect_paginated_tasks(
+        || rpc_call(settings, "aria2.tellActive", vec![]),
+        |offset, num| rpc_call(settings, "aria2.tellWaiting", vec![json!(offset), json!(num)]),
+        |offset, num| rpc_call(settings, "aria2.tellStopped", vec![json!(offset), json!(num)]),
+    )
 }
 
 fn task_name(task: &Aria2Task) -> String {
@@ -1548,5 +1612,98 @@ mod rpc_error_tests {
     #[test]
     fn other_errors_pass_through_unchanged() {
         assert_eq!(classify_rpc_error("Unauthorized"), "Unauthorized");
+    }
+
+    fn fake_task(gid: &str, status: &str) -> crate::aria2::types::Aria2Task {
+        serde_json::from_value(serde_json::json!({
+            "gid": gid,
+            "status": status,
+            "totalLength": "100",
+            "completedLength": "50",
+            "uploadLength": "0",
+            "downloadSpeed": "0",
+            "uploadSpeed": "0",
+            "connections": "0",
+            "dir": "/tmp",
+            "files": []
+        }))
+        .expect("fake task")
+    }
+
+    #[test]
+    fn selector_rejects_ambiguous_prefixes_and_supports_exact_unique_missing_and_all() {
+        let tasks = vec![
+            fake_task("abcd0001", "active"),
+            fake_task("abcd0002", "waiting"),
+            fake_task("ef990001", "complete"),
+        ];
+
+        // Exact GID match
+        let exact = super::select_tasks(tasks.clone(), "abcd0001").expect("exact");
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].gid, "abcd0001");
+
+        // Unique prefix match
+        let unique = super::select_tasks(tasks.clone(), "ef99").expect("unique prefix");
+        assert_eq!(unique.len(), 1);
+        assert_eq!(unique[0].gid, "ef990001");
+
+        // Ambiguous prefix MUST be rejected before any RPC is issued
+        let err = super::select_tasks(tasks.clone(), "abcd").expect_err("ambiguous rejected");
+        assert!(err.contains("ambiguous"), "unexpected err: {err}");
+
+        // Missing prefix rejected
+        assert!(super::select_tasks(tasks.clone(), "ffff").is_err());
+
+        // Explicit `all` returns every task
+        let all = super::select_tasks(tasks, "all").expect("all");
+        assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn pagination_fetches_beyond_1000_waiting_and_200_stopped_without_duplicates() {
+        let waiting: Vec<_> = (0..1050)
+            .map(|i| fake_task(&format!("wait{i:04}"), "waiting"))
+            .collect();
+        let stopped: Vec<_> = (0..260)
+            .map(|i| fake_task(&format!("stop{i:04}"), "complete"))
+            .collect();
+        let active = vec![fake_task("actv0001", "active")];
+
+        let all = super::collect_paginated_tasks(
+            || Ok(active.clone()),
+            |offset, limit| {
+                Ok(waiting
+                    .iter()
+                    .skip(offset)
+                    .take(limit)
+                    .cloned()
+                    .collect())
+            },
+            |offset, limit| {
+                Ok(stopped
+                    .iter()
+                    .skip(offset)
+                    .take(limit)
+                    .cloned()
+                    .collect())
+            },
+        )
+        .expect("paginated");
+
+        assert_eq!(all.len(), 1 + 1050 + 260);
+
+        // Matches on later pages (>1000 waiting, >200 stopped) are selectable
+        let late_wait = super::select_tasks(all.clone(), "wait1049").expect("late wait");
+        assert_eq!(late_wait.len(), 1);
+        let late_stop = super::select_tasks(all.clone(), "stop0255").expect("late stop");
+        assert_eq!(late_stop.len(), 1);
+
+        // Cross-page ambiguous prefix is caught
+        assert!(super::select_tasks(all.clone(), "wait10").is_err());
+
+        // Explicit `all` covers every page exactly once
+        let every = super::select_tasks(all, "all").expect("all");
+        assert_eq!(every.len(), 1 + 1050 + 260);
     }
 }
