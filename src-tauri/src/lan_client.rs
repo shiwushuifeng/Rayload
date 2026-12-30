@@ -635,6 +635,7 @@ pub async fn pair_request(
         diagnostic: LanDiagnosticCode::ServiceUnreachable,
         message,
     })?;
+    let callback_port = crate::lan_discovery::current_api_port().to_string();
     let response = match direct
         .post(format!("{base}/api/v1/pair"))
         .basic_auth(username, Some(password))
@@ -644,6 +645,7 @@ pub async fn pair_request(
         .header("x-rayload-identity", identity)
         .header("x-rayload-arch", std::env::consts::ARCH)
         .header("x-rayload-ticket", ticket)
+        .header(crate::api_auth::CALLBACK_PORT_HEADER, &callback_port)
         .timeout(request_timeout)
         .send()
         .await
@@ -669,6 +671,7 @@ pub async fn pair_request(
                 .header("x-rayload-identity", identity)
                 .header("x-rayload-arch", std::env::consts::ARCH)
                 .header("x-rayload-ticket", ticket)
+                .header(crate::api_auth::CALLBACK_PORT_HEADER, &callback_port)
                 .timeout(request_timeout)
                 .send()
                 .await
@@ -2084,5 +2087,117 @@ mod tests {
             after_other.tasks.iter().all(|t| t.device_id != "other-dev"),
             "tasks must not leak to a different device at the same address"
         );
+    }
+
+    #[tokio::test]
+    async fn pairing_callback_uses_carried_custom_port_without_address_substitution() {
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+        use tokio::sync::watch;
+        use crate::api_auth::HEARTBEAT_TTL;
+        use crate::api_server::{
+            serve_with_shutdown, Backend, BackendFuture, DeviceStatus, HandoffRequest,
+            HandoffResult, HandoffTask, TaskAction,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let store_a = dir.path().join("peers-a.json");
+        let store_b = dir.path().join("peers-b.json");
+
+        let auth_a = Arc::new(AuthService::new("a-user", "a-pass", HEARTBEAT_TTL));
+        auth_a.set_device_name("Initiator Custom");
+        let auth_b = Arc::new(AuthService::new("b-user", "b-pass", HEARTBEAT_TTL));
+        auth_b.set_device_name("Receiver Custom");
+
+        let listener_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port_a = listener_a.local_addr().unwrap().port();
+        let listener_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port_b = listener_b.local_addr().unwrap().port();
+        assert_ne!(port_a, API_PORT);
+        assert_ne!(port_b, API_PORT);
+
+        struct DirectCallbackBackend {
+            store: std::path::PathBuf,
+            auth: Arc<AuthService>,
+        }
+        impl Backend for DirectCallbackBackend {
+            fn status(&self) -> BackendFuture<DeviceStatus> {
+                Box::pin(async {
+                    Ok(DeviceStatus {
+                        download_speed: 0,
+                        active_tasks: 0,
+                    })
+                })
+            }
+            fn handoff(&self, _: HandoffRequest) -> BackendFuture<HandoffResult> {
+                Box::pin(async { Err("unused".into()) })
+            }
+            fn task(&self, _: String) -> BackendFuture<HandoffTask> {
+                Box::pin(async { Err("unused".into()) })
+            }
+            fn task_action(&self, _: String, _: TaskAction) -> BackendFuture<()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn complete_pair(&self, data: PendingPairData) -> BackendFuture<String> {
+                let store = self.store.clone();
+                let auth = Arc::clone(&self.auth);
+                // Intentionally do NOT substitute `data.address` — it must already
+                // carry the observed peer IP and initiator's custom listening port.
+                Box::pin(async move { complete_pair(&store, &data, &auth).await })
+            }
+        }
+
+        let (stop_a, rx_a) = watch::channel(false);
+        let (stop_b, rx_b) = watch::channel(false);
+        tokio::spawn(serve_with_shutdown(
+            listener_a,
+            Arc::new(DirectCallbackBackend {
+                store: store_a.clone(),
+                auth: Arc::clone(&auth_a),
+            }),
+            Arc::clone(&auth_a),
+            None,
+            rx_a,
+        ));
+        tokio::spawn(serve_with_shutdown(
+            listener_b,
+            Arc::new(DirectCallbackBackend {
+                store: store_b.clone(),
+                auth: Arc::clone(&auth_b),
+            }),
+            Arc::clone(&auth_b),
+            None,
+            rx_b,
+        ));
+
+        let prev_port = crate::lan_discovery::current_api_port();
+        crate::lan_discovery::set_api_port(port_a);
+        let ticket = auth_a.create_ticket();
+        let paired = pair(
+            &store_a,
+            &format!("127.0.0.1:{port_b}"),
+            "b-user",
+            "b-pass",
+            "Initiator Custom",
+            &ticket,
+            &auth_a.server_public_key(),
+        )
+        .await
+        .expect("pair across custom ports succeeds without address substitution");
+        crate::lan_discovery::set_api_port(prev_port);
+
+        confirm(&store_a, &paired.id).unwrap();
+
+        // Both sides now have each other online via their respective custom ports!
+        let devs_a = devices(&store_a).await.unwrap();
+        let devs_b = devices(&store_b).await.unwrap();
+        assert_eq!(devs_a.len(), 1);
+        assert!(devs_a[0].online);
+        assert_eq!(devs_b.len(), 1);
+        assert!(devs_b[0].online);
+        assert_eq!(devs_b[0].address, format!("http://127.0.0.1:{port_a}"));
+
+        let _ = stop_a.send(true);
+        let _ = stop_b.send(true);
     }
 }

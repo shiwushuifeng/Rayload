@@ -49,6 +49,16 @@ pub fn current() -> Vec<DiscoveredPeer> {
 
 static API_PORT_OVERRIDE: AtomicU16 = AtomicU16::new(crate::lan_client::API_PORT);
 
+fn advertised_name() -> &'static Mutex<String> {
+    static NAME: OnceLock<Mutex<String>> = OnceLock::new();
+    NAME.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn advertised_fingerprint() -> &'static Mutex<String> {
+    static FINGERPRINT: OnceLock<Mutex<String>> = OnceLock::new();
+    FINGERPRINT.get_or_init(|| Mutex::new(String::new()))
+}
+
 pub fn set_api_port(port: u16) {
     API_PORT_OVERRIDE.store(port, Ordering::SeqCst);
 }
@@ -57,9 +67,62 @@ pub fn current_api_port() -> u16 {
     API_PORT_OVERRIDE.load(Ordering::SeqCst)
 }
 
+pub fn set_device_name(name: &str) {
+    let clean: String = name.trim().chars().take(64).collect();
+    *advertised_name()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = clean;
+}
+
+pub fn current_device_name() -> String {
+    advertised_name()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+pub fn set_fingerprint(fingerprint: &str) {
+    *advertised_fingerprint()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = fingerprint.trim().to_string();
+}
+
+pub fn current_fingerprint() -> String {
+    advertised_fingerprint()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+fn build_beacon_json(
+    fallback_name: &str,
+    address: &str,
+    addresses: &[String],
+) -> serde_json::Value {
+    let live_name = current_device_name();
+    let name = if live_name.is_empty() {
+        fallback_name.to_string()
+    } else {
+        live_name
+    };
+    let fingerprint = current_fingerprint();
+    serde_json::json!({
+        "type": "rayload-lan",
+        "version": 1,
+        "name": name,
+        "address": address,
+        "addresses": addresses,
+        "arch": std::env::consts::ARCH,
+        "fingerprint": fingerprint,
+    })
+}
+
 /// Starts the beacon listener once per process.
 pub fn spawn(api_port: u16, name: String) {
     set_api_port(api_port);
+    if current_device_name().is_empty() {
+        set_device_name(&name);
+    }
     static STARTED: OnceLock<()> = OnceLock::new();
     if STARTED.set(()).is_err() {
         return;
@@ -169,14 +232,7 @@ fn run(name: &str) {
                 .collect::<Vec<_>>();
             if let Some(address) = addresses.first() {
                 own_addresses = addresses.clone();
-                let beacon = serde_json::json!({
-                    "type": "rayload-lan",
-                    "version": 1,
-                    "name": name,
-                    "address": address,
-                    "addresses": addresses,
-                    "arch": std::env::consts::ARCH,
-                });
+                let beacon = build_beacon_json(name, address, &addresses);
                 if let Ok(bytes) = serde_json::to_vec(&beacon) {
                     let target = SocketAddr::from((MULTICAST_ADDR, DISCOVERY_PORT));
                     let _ = socket.send_to(&bytes, target);
@@ -297,5 +353,23 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn discovery_beacon_reflects_live_device_name_and_fingerprint() {
+        let auth = crate::api_auth::AuthService::new("admin", "secret", crate::api_auth::HEARTBEAT_TTL);
+        let fp = auth.fingerprint();
+        set_device_name("Initial Name");
+        set_fingerprint(&fp);
+
+        let addrs = vec!["http://192.168.1.10:6767".to_string()];
+        let first = build_beacon_json("Fallback", &addrs[0], &addrs);
+        assert_eq!(first["name"], "Initial Name");
+        assert_eq!(first["fingerprint"], fp);
+
+        set_device_name("Renamed Desktop");
+        let second = build_beacon_json("Fallback", &addrs[0], &addrs);
+        assert_eq!(second["name"], "Renamed Desktop");
+        assert_eq!(second["fingerprint"], fp);
     }
 }

@@ -726,6 +726,7 @@ pub fn lan_set_device_name(
 ) -> Result<(), AppError> {
     let name: String = name.trim().chars().take(64).collect();
     state.0.set_device_name(&name);
+    crate::lan_discovery::set_device_name(&name);
     save_prefs(&app, [("lanDeviceName", name)])
 }
 

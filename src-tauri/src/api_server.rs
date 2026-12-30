@@ -34,8 +34,9 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::api_auth::{
-    fingerprint_of, AuthService, PairingRequestView, PendingPairData, ARCH_HEADER, DEVICE_HEADER,
-    IDENTITY_HEADER, NAME_HEADER, PAIR_TTL, PUBLIC_KEY_HEADER, TICKET_HEADER,
+    fingerprint_of, AuthService, PairingRequestView, PendingPairData, ARCH_HEADER,
+    CALLBACK_PORT_HEADER, DEVICE_HEADER, IDENTITY_HEADER, NAME_HEADER, PAIR_TTL,
+    PUBLIC_KEY_HEADER, TICKET_HEADER,
 };
 
 pub const LISTEN_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 6767);
@@ -515,7 +516,16 @@ async fn pair(
         .filter(|bytes| bytes.len() == 32)
         .map(|bytes| fingerprint_of(&bytes))
         .unwrap_or_else(|| fingerprint_of(&public_key));
-    let address = peer.ip().to_string();
+    let callback_port = headers
+        .get(CALLBACK_PORT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|raw| raw.trim().parse::<u16>().ok())
+        .filter(|port| *port >= 1024);
+    let address = match (peer.ip(), callback_port) {
+        (IpAddr::V4(ip), Some(port)) => format!("{ip}:{port}"),
+        (IpAddr::V6(ip), Some(port)) => format!("[{ip}]:{port}"),
+        (ip, None) => ip.to_string(),
+    };
     let (data, receiver) = match state.auth.begin_pair(
         device,
         name,

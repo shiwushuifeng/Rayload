@@ -62,9 +62,11 @@ pub fn init_auth(app: &tauri::AppHandle) -> Arc<AuthService> {
         },
         None => AuthService::new(&username, &password, HEARTBEAT_TTL),
     };
-    service.set_device_name(
-        &read_pref(app, "lanDeviceName").unwrap_or_else(crate::api_server::device_name),
-    );
+    let device_name =
+        read_pref(app, "lanDeviceName").unwrap_or_else(crate::api_server::device_name);
+    service.set_device_name(&device_name);
+    crate::lan_discovery::set_device_name(&device_name);
+    crate::lan_discovery::set_fingerprint(&service.fingerprint());
     Arc::new(service)
 }
 
@@ -90,11 +92,18 @@ impl LanApiServerState {
     pub async fn rebind(&self, app: &AppHandle, new_port: u16) -> Result<u16, String> {
         validate_lan_port(app, new_port).await?;
         let current = self.current_port();
-        if current == new_port {
+        if current == new_port && self.active.lock().await.is_some() {
             save_pref_u16(app, "lanApiPort", new_port)?;
             return Ok(new_port);
         }
 
+        self.bind_port_internal(new_port).await?;
+        save_pref_u16(app, "lanApiPort", new_port)?;
+        self.web.on_port_changed();
+        Ok(new_port)
+    }
+
+    async fn bind_port_internal(&self, new_port: u16) -> Result<(), String> {
         let listeners = api_server::bind_listeners(new_port)
             .await
             .map_err(|error| format!("port {new_port} could not be bound: {error}"))?;
@@ -120,9 +129,7 @@ impl LanApiServerState {
 
         self.port.store(new_port, Ordering::SeqCst);
         crate::lan_discovery::set_api_port(new_port);
-        save_pref_u16(app, "lanApiPort", new_port)?;
-        self.web.on_port_changed();
-        Ok(new_port)
+        Ok(())
     }
 }
 
@@ -690,5 +697,76 @@ mod tests {
             tasks: 1,
         }));
         assert_eq!(stats.days.last().map(|day| day.bytes), Some(150));
+    }
+
+    #[tokio::test]
+    async fn listener_recovers_when_occupied_port_is_released_and_reapplied() {
+        struct PingStub;
+        impl Backend for PingStub {
+            fn status(&self) -> BackendFuture<DeviceStatus> {
+                Box::pin(async {
+                    Ok(DeviceStatus {
+                        download_speed: 0,
+                        active_tasks: 0,
+                    })
+                })
+            }
+            fn handoff(&self, _: HandoffRequest) -> BackendFuture<HandoffResult> {
+                Box::pin(async { Err("unused".into()) })
+            }
+            fn task(&self, _: String) -> BackendFuture<HandoffTask> {
+                Box::pin(async { Err("unused".into()) })
+            }
+            fn task_action(&self, _: String, _: TaskAction) -> BackendFuture<()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        // Occupy a free ephemeral port on both IPv4 & IPv6 to simulate startup conflict.
+        let blocker_v4 = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let port = blocker_v4.local_addr().unwrap().port();
+        let blocker_v6 = tokio::net::TcpListener::bind(format!("[::]:{port}"))
+            .await
+            .ok();
+
+        let state = LanApiServerState {
+            port: AtomicU16::new(port),
+            backend: Arc::new(PingStub),
+            auth: Arc::new(AuthService::new("admin", "secret", HEARTBEAT_TTL)),
+            web: Arc::new(WebTransferState::new(false)),
+            active: Mutex::new(None),
+        };
+
+        // Initial bind attempt fails while occupied, leaving `active == None`.
+        assert!(state.bind_port_internal(port).await.is_err());
+        assert!(state.active.lock().await.is_none());
+        assert_eq!(state.current_port(), port);
+
+        // Release the port and reapply the SAME port without restarting.
+        drop(blocker_v4);
+        drop(blocker_v6);
+        state
+            .bind_port_internal(port)
+            .await
+            .expect("reapplying the same port recovers listener");
+        assert!(state.active.lock().await.is_some());
+
+        let resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{port}/api/v1/ping"))
+            .send()
+            .await
+            .expect("ping succeeds on recovered listener");
+        assert!(resp.status().is_success());
+
+        let prev = state.active.lock().await.take();
+        if let Some(prev) = prev {
+            let _ = prev.shutdown.send(true);
+            for handle in prev.handles {
+                handle.abort();
+            }
+        }
     }
 }

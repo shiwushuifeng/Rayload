@@ -41,6 +41,7 @@ pub const IDENTITY_HEADER: &str = "x-rayload-identity";
 pub const NAME_HEADER: &str = "x-rayload-name";
 pub const ARCH_HEADER: &str = "x-rayload-arch";
 pub const TICKET_HEADER: &str = "x-rayload-ticket";
+pub const CALLBACK_PORT_HEADER: &str = "x-rayload-port";
 pub const TIMESTAMP_HEADER: &str = "x-rayload-timestamp";
 pub const SIGNATURE_HEADER: &str = "x-rayload-signature";
 
