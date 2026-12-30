@@ -67,7 +67,6 @@ const AddTask = defineAsyncComponent(() => import('@/components/task/AddTask.vue
 const AndroidPermissionWelcome = defineAsyncComponent(
   () => import('@/components/onboarding/AndroidPermissionWelcome.vue'),
 )
-const DesktopWelcome = defineAsyncComponent(() => import('@/components/onboarding/DesktopWelcome.vue'))
 const WhatsNewDialog = defineAsyncComponent(() => import('@/components/whatsNew/WhatsNewDialog.vue'))
 import { getVersion } from '@tauri-apps/api/app'
 import { markWhatsNewSeen, readWhatsNewSeen } from '@shared/whatsNew'
@@ -285,17 +284,8 @@ const addTaskMounted = ref(false)
 const keepAwakeMounted = ref(false)
 const engineRecoveryMounted = ref(false)
 const shouldMountOnboarding = computed(() => {
-  if (!isAndroid.value) return false
   try {
     return window.localStorage.getItem('rayload-onboarding-v3') !== 'complete'
-  } catch {
-    return false
-  }
-})
-const shouldMountDesktopOnboarding = computed(() => {
-  if (isAndroid.value) return false
-  try {
-    return window.localStorage.getItem('rayload-desktop-onboarding-v1') !== 'complete'
   } catch {
     return false
   }
@@ -1225,7 +1215,6 @@ watch(
     <KeepAwakeOverlay v-if="keepAwakeMounted || appStore.keepAwakeVisible" />
     <AboutPanel v-if="aboutMounted || showAbout" :show="showAbout" @close="showAbout = false" />
     <AndroidPermissionWelcome v-if="shouldMountOnboarding" />
-    <DesktopWelcome v-if="shouldMountDesktopOnboarding" />
     <PairRequestDialog />
     <WhatsNewDialog
       v-if="whatsNewMounted || whatsNewVisible"

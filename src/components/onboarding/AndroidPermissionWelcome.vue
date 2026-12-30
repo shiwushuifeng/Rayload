@@ -413,9 +413,15 @@ function applyPreset(id: EnginePresetId): void {
 }
 
 const CONSENT_STEP = 5
+const ANDROID_PERMISSION_STEP = 4
+const visibleStepCount = computed(() => (isAndroid.value ? stepCount : stepCount - 1))
+const visibleStepIndex = computed(() => (!isAndroid.value && step.value > ANDROID_PERMISSION_STEP ? step.value - 1 : step.value))
 
 function next(): void {
-  if (step.value < CONSENT_STEP) step.value += 1
+  if (step.value >= CONSENT_STEP) return
+  let target = step.value + 1
+  if (!isAndroid.value && target === ANDROID_PERMISSION_STEP) target += 1
+  step.value = Math.min(CONSENT_STEP, target)
 }
 
 function skipToConsent(): void {
@@ -428,7 +434,10 @@ function openLegal(kind: 'eula' | 'privacy' | 'disclaimer'): void {
 }
 
 function back(): void {
-  if (step.value > 0) step.value -= 1
+  if (step.value <= 0) return
+  let target = step.value - 1
+  if (!isAndroid.value && target === ANDROID_PERMISSION_STEP) target -= 1
+  step.value = Math.max(0, target)
 }
 
 function onTouchStart(event: TouchEvent): void {
@@ -449,7 +458,6 @@ function onTouchEnd(event: TouchEvent): void {
 }
 
 onMounted(() => {
-  if (!isAndroid.value) return
   if (readOnboardingSeen()) return
   void getVersion()
     .then((version) => {
@@ -459,7 +467,7 @@ onMounted(() => {
       appVersion.value = ''
     })
   window.setTimeout(() => {
-    refresh()
+    if (isAndroid.value) refresh()
     visible.value = true
     resetScroll()
   }, 350)
@@ -481,7 +489,7 @@ onMounted(() => {
           <div class="onboarding__accent" />
           <div class="onboarding__topbar">
             <div class="onboarding__progress" aria-hidden="true">
-              <span :style="{ width: `${((step + 1) / stepCount) * 100}%` }" />
+              <span :style="{ width: `${((visibleStepIndex + 1) / visibleStepCount) * 100}%` }" />
             </div>
             <button v-if="step < CONSENT_STEP" type="button" class="onboarding__skip" @click="skipToConsent">
               {{ t('onboarding.skip') }}

@@ -156,7 +156,10 @@ function onDrawerShowChange(visible: boolean): void {
 
 onMounted(async () => {
   loadRecent()
-  void refreshAiStatus()
+  await refreshAiStatus()
+  if (aiSettings.value && !isAiReady.value) {
+    showWizardModal.value = true
+  }
   try {
     const resolved = await resolveUserVisibleDownloadDir({ configuredDir: preferenceStore.config.dir })
     downloadDir.value = resolved.path
@@ -531,10 +534,12 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
 
 <style scoped>
 .ai-download-view {
-  flex: 1;
+  height: 100%;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 16px var(--content-gutter, 16px) calc(24px + env(safe-area-inset-bottom, 0px));
 }
 

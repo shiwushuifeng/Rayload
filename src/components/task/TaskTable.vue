@@ -22,6 +22,7 @@ import { bytesToSize, calcProgress, getTaskName, timeFormat, timeRemaining } fro
 import { TASK_STATUS } from '@shared/constants'
 import type { Aria2Task } from '@shared/types'
 import { useTaskStore } from '@/stores/task'
+import { usePreferenceStore } from '@/stores/preference'
 import WebDavStatusBadge from './WebDavStatusBadge.vue'
 
 type SortKey = 'manual' | 'name' | 'status' | 'progress' | 'speed' | 'size' | 'eta'
@@ -45,6 +46,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const taskStore = useTaskStore()
+const preferenceStore = usePreferenceStore()
+const isCompact = computed(() => preferenceStore.config.taskCardMode === 'compact')
 
 const sortKey = ref<SortKey>('manual')
 const sortDir = ref<SortDir>('asc')
@@ -240,7 +243,7 @@ function handleContextSelect(key: string): void {
 </script>
 
 <template>
-  <div class="task-table-shell" role="region" :aria-label="t('app.task-list')">
+  <div class="task-table-shell" :class="{ 'is-compact': isCompact }" role="region" :aria-label="t('app.task-list')">
     <table class="task-table">
       <thead>
         <tr>
@@ -297,7 +300,7 @@ function handleContextSelect(key: string): void {
               </NIcon>
             </button>
           </th>
-          <th class="col-eta">
+          <th v-if="!isCompact" class="col-eta">
             <button type="button" class="th-sort-btn" @click="toggleSort('eta')">
               <span>ETA</span>
               <NIcon v-if="sortKey === 'eta'" :size="13">
@@ -358,7 +361,7 @@ function handleContextSelect(key: string): void {
           <td class="col-size">
             {{ taskSize(task) > 0 ? bytesToSize(taskSize(task)) : '—' }}
           </td>
-          <td class="col-eta">{{ formatEta(task) }}</td>
+          <td v-if="!isCompact" class="col-eta">{{ formatEta(task) }}</td>
           <td class="col-actions" @click.stop>
             <NButton size="tiny" quaternary circle @click="triggerPrimaryAction(task)">
               <template #icon>
@@ -524,5 +527,15 @@ function handleContextSelect(key: string): void {
   font-size: 11px;
   color: var(--m3-on-surface-variant);
   flex-shrink: 0;
+}
+
+.task-table-shell.is-compact .task-table th,
+.task-table-shell.is-compact .task-table td {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.task-table-shell:not(.is-compact) .task-table td {
+  padding: 13px 12px;
 }
 </style>
