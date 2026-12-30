@@ -127,15 +127,16 @@ async function handleOpenInBrowser(): Promise<void> {
     :title="t('ai.approval-title')"
     :closable="!props.busy && !props.probingMirror"
     :mask-closable="!props.busy && !props.probingMirror"
-    style="width: min(540px, calc(100vw - 24px))"
+    style="width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column"
+    :content-style="{ overflowY: 'auto', minHeight: '0' }"
     @update:show="(v) => emit('update:show', v)"
   >
     <div v-if="props.item" class="approval-body">
       <div class="approval-hero">
-        <div class="approval-name">{{ props.item.name }}</div>
+        <div class="approval-name">{{ props.item.filename || props.item.name }}</div>
         <NSpace :size="6" wrap>
-          <NTag size="small" round>{{ props.item.type }}</NTag>
           <NTag v-if="props.item.version" size="small" round type="info">{{ props.item.version }}</NTag>
+          <NTag size="small" round>{{ props.item.type }}</NTag>
           <NTag v-if="effectiveSize" size="small" round>{{ bytesToSize(effectiveSize) }}</NTag>
           <NTag size="small" round :type="tierTagType(props.item.sourceTier)">
             {{ tierLabel(props.item.sourceTier) }} · {{ props.item.source }}
@@ -143,7 +144,11 @@ async function handleOpenInBrowser(): Promise<void> {
         </NSpace>
       </div>
 
-      <p v-if="props.item.description" class="approval-desc">{{ props.item.description }}</p>
+      <details v-if="props.item.reason || props.item.description" class="approval-details">
+        <summary class="approval-details-summary">{{ t('ai.details-toggle') }}</summary>
+        <p v-if="props.item.reason" class="approval-reason">{{ props.item.reason }}</p>
+        <p v-if="props.item.description" class="approval-desc">{{ props.item.description }}</p>
+      </details>
 
       <div class="approval-url-box">
         <div class="approval-url-head">
@@ -286,11 +291,37 @@ async function handleOpenInBrowser(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
+.approval-details {
+  border-radius: var(--radius-sm, 8px);
+  background: var(--m3-surface-container-low);
+  border: 1px solid var(--m3-outline-variant);
+  padding: 6px 10px;
+}
+
+.approval-details-summary {
+  cursor: pointer;
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+  color: var(--m3-primary);
+  user-select: none;
+}
+
+.approval-reason {
+  margin: 6px 0 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--m3-on-surface);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .approval-desc {
-  margin: 0;
-  font-size: var(--font-size-sm, 13px);
+  margin: 4px 0 0;
+  font-size: var(--font-size-xs, 12px);
   color: var(--m3-on-surface-variant);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  max-height: 140px;
+  overflow-y: auto;
 }
 
 .approval-url-box {

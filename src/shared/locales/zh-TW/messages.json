@@ -1730,7 +1730,9 @@
     "verify-html-hint": "此連結指向網頁而非直連檔案，建議在瀏覽器開啟後下載。",
     "verify-executable-warn": "偵測到可執行安裝檔，請確認網域為官方站點後再核准下載。",
     "trust-domain-checkbox": "信任 {host}，後續同網域免審批",
-    "open-in-browser": "在瀏覽器開啟"
+    "open-in-browser": "在瀏覽器開啟",
+    "thinking-toggle": "AI 思考鏈",
+    "details-toggle": "檢視詳情與說明"
   },
   "webdav": {
     "section-title": "WebDAV 下載目標",

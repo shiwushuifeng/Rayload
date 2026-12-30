@@ -201,6 +201,8 @@ export interface Resource {
   url: string
   version: string
   description: string
+  reason?: string
+  thinking?: string
   size: number
   packageName: string
   filename: string

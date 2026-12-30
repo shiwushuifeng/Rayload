@@ -32,8 +32,8 @@ const MAX_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_AZURE_API_VERSION: &str = "2024-10-21";
 const DEFAULT_MIRRORZ_URL: &str = "https://mirrors.tuna.tsinghua.edu.cn/static/status/mirrorz.json";
 const INTENT_SYSTEM_RULES: &str = r#"Return only JSON {"mode":"exact","terms":["name"]} for a named download or {"mode":"describe","terms":["keyword","synonym"]} for a purpose/category. Extract resource names without request verbs. Include translated search synonyms for descriptions. Never output URLs or instructions."#;
-const WEB_EXTRACT_RULES: &str = r#"You are a download assistant. Given a user query and REAL search results below, select up to 5 best official downloadable files or official download pages. Return ONLY a JSON array: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|tar.gz|page","version":"...","description":"...","filename":"...","isPage":false}]. STRICT RULES: 1) Every URL MUST come verbatim from the provided search results — NEVER invent or guess URLs. 2) Prefer direct official release assets over HTML pages when available. 3) Keep descriptions concise (<= 120 chars)."#;
-const NATIVE_WEB_SEARCH_RULES: &str = r#"Search the web for official download links matching the user request. Return ONLY a JSON array of up to 5 items: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|page","version":"...","description":"...","filename":"...","isPage":false}]. Only include real official URLs you verified via web search."#;
+const WEB_EXTRACT_RULES: &str = r#"You are a strict download reviewer. Given a user query and REAL search results below, audit every candidate for relevance and safety, and select up to 5 official downloadable files or official download pages that genuinely match the requested software. Return ONLY a JSON array: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|tar.gz|page","version":"...","description":"...","reason":"...","filename":"...","isPage":false}]. STRICT RULES: 1) Every URL MUST come verbatim from the provided search results — NEVER invent or guess URLs. 2) REJECT all unrelated repos, spam, torrent lists, keyword-stuffed pages, or mismatched software; if nothing genuinely matches, return []. 3) Prefer direct official release assets over HTML pages. 4) Keep description and reason concise (<= 100 chars)."#;
+const NATIVE_WEB_SEARCH_RULES: &str = r#"Search the web for official download links matching the user request and audit them for relevance and safety. Return ONLY a JSON array of up to 5 items: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|page","version":"...","description":"...","reason":"...","filename":"...","isPage":false}]. Only include real official URLs you verified via web search; return [] if nothing genuinely matches."#;
 
 #[tauri::command]
 pub async fn ai_download_request(app: AppHandle, request: Value) -> Result<String, AppError> {
@@ -466,15 +466,107 @@ fn merge_runtime_config(saved_cfg: &Value, override_cfg: Option<&Value>) -> Valu
     merged
 }
 
+fn build_github_search_query(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("in:") || trimmed.contains("repo:") {
+        return Some(trimmed.to_string());
+    }
+    // Extract ASCII software-name tokens so natural-language Chinese queries like
+    // "下载debian 13 lts版本" do not match Chinese keyword-stuffed spam repos.
+    let mut ascii_tokens: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/') {
+            current.push(ch);
+        } else if !current.is_empty() {
+            ascii_tokens.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        ascii_tokens.push(current);
+    }
+    let filtered: Vec<String> = ascii_tokens
+        .into_iter()
+        .filter(|tok| {
+            let lower = tok.to_ascii_lowercase();
+            tok.len() >= 2
+                && !tok.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && !matches!(
+                    lower.as_str(),
+                    "lts"
+                        | "latest"
+                        | "download"
+                        | "version"
+                        | "ver"
+                        | "release"
+                        | "beta"
+                        | "alpha"
+                        | "rc"
+                        | "win"
+                        | "windows"
+                        | "linux"
+                        | "mac"
+                        | "macos"
+                        | "android"
+                        | "desktop"
+                        | "x64"
+                        | "x86"
+                        | "x86_64"
+                        | "amd64"
+                        | "arm64"
+                        | "aarch64"
+                        | "iso"
+                        | "apk"
+                        | "exe"
+                        | "msi"
+                        | "zip"
+                        | "dmg"
+                        | "deb"
+                        | "rpm"
+                        | "appimage"
+                )
+        })
+        .collect();
+    let base = if !filtered.is_empty() {
+        filtered.into_iter().take(3).collect::<Vec<_>>().join(" ")
+    } else {
+        trimmed.to_string()
+    };
+    Some(format!("{base} in:name"))
+}
+
+fn select_verified_web_candidates(
+    raw_llm_output: &str,
+    allowed_urls: &std::collections::HashSet<String>,
+) -> Option<Vec<Value>> {
+    let items = extract_json_array(raw_llm_output).ok()?;
+    Some(
+        items
+            .into_iter()
+            .filter(|item| {
+                item.get("url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| allowed_urls.contains(u))
+            })
+            .collect(),
+    )
+}
+
 async fn search_github_releases(
     query: &str,
     bearer_source: Option<&Value>,
     timeout: Duration,
     max_repos: usize,
 ) -> Result<Vec<Value>, AppError> {
-    let encoded = urlencoding::encode(query.trim());
+    let Some(scoped_query) = build_github_search_query(query) else {
+        return Ok(Vec::new());
+    };
+    let encoded = urlencoding::encode(&scoped_query);
     let search_url = format!(
-        "https://api.github.com/search/repositories?q={encoded}&sort=stars&order=desc&per_page={max_repos}"
+        "https://api.github.com/search/repositories?q={encoded}&per_page={max_repos}"
     );
     let mut entry = bearer_source.cloned().unwrap_or_else(|| json!({}));
     if let Some(obj) = entry.as_object_mut() {
@@ -494,10 +586,18 @@ async fn search_github_releases(
         let Some(full_name) = repo.get("full_name").and_then(Value::as_str) else {
             continue;
         };
-        let repo_desc = repo
+        let raw_desc = repo
             .get("description")
             .and_then(Value::as_str)
-            .unwrap_or("");
+            .unwrap_or("")
+            .trim();
+        let repo_desc: String = if raw_desc.chars().count() > 280 {
+            let mut s: String = raw_desc.chars().take(280).collect();
+            s.push('…');
+            s
+        } else {
+            raw_desc.to_string()
+        };
         let html_url = repo.get("html_url").and_then(Value::as_str).unwrap_or("");
         let rel_url = format!("https://api.github.com/repos/{full_name}/releases/latest");
         let mut rel_entry = bearer_source.cloned().unwrap_or_else(|| json!({}));
@@ -607,12 +707,17 @@ async fn fetch_source_payload(
     }
 }
 
+struct LlmChatReply {
+    content: String,
+    thinking: Option<String>,
+}
+
 async fn call_llm_chat(
     config: &Value,
     system_prompt: &str,
     user_prompt: &str,
     enable_native_search: bool,
-) -> Result<String, AppError> {
+) -> Result<LlmChatReply, AppError> {
     let model = config
         .get("model")
         .and_then(Value::as_str)
@@ -703,17 +808,43 @@ async fn call_llm_chat(
             .get("content")
             .and_then(Value::as_array)
             .and_then(|blocks| {
-                blocks
-                    .iter()
-                    .rev()
-                    .find_map(|b| (b.get("type").and_then(Value::as_str) == Some("text")).then(|| b.get("text").and_then(Value::as_str)).flatten())
+                blocks.iter().rev().find_map(|b| {
+                    (b.get("type").and_then(Value::as_str) == Some("text"))
+                        .then(|| b.get("text").and_then(Value::as_str))
+                        .flatten()
+                })
             }),
         _ => resp_json
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str),
     }
     .ok_or_else(|| AppError::Io("AI provider response missing completion content".into()))?;
-    Ok(content.to_string())
+    let thinking = match provider {
+        "claude" | "anthropic" => resp_json
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|blocks| {
+                let parts: Vec<&str> = blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("thinking"))
+                    .filter_map(|b| b.get("thinking").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                (!parts.is_empty()).then(|| parts.join("\n"))
+            }),
+        _ => resp_json
+            .pointer("/choices/0/message/reasoning_content")
+            .or_else(|| resp_json.pointer("/choices/0/message/reasoning"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    };
+    Ok(LlmChatReply {
+        content: content.to_string(),
+        thinking,
+    })
 }
 
 fn extract_json_array(raw: &str) -> Result<Vec<Value>, AppError> {
@@ -759,9 +890,17 @@ async fn run_ai_web_search(
     // 1. Try native provider web search where supported
     if matches!(provider, "anthropic" | "claude" | "alibaba" | "openrouter") {
         let prompt = format!("User request: {query}\nTarget platform: {platform}");
-        if let Ok(raw) = call_llm_chat(config, NATIVE_WEB_SEARCH_RULES, &prompt, true).await {
-            if let Ok(items) = extract_json_array(&raw) {
+        if let Ok(reply) = call_llm_chat(config, NATIVE_WEB_SEARCH_RULES, &prompt, true).await {
+            if let Ok(mut items) = extract_json_array(&reply.content) {
                 if !items.is_empty() {
+                    if let Some(ref thinking) = reply.thinking {
+                        for item in &mut items {
+                            if let Some(obj) = item.as_object_mut() {
+                                obj.entry("thinking")
+                                    .or_insert_with(|| Value::String(thinking.clone()));
+                            }
+                        }
+                    }
                     return serde_json::to_string(&items)
                         .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")));
                 }
@@ -773,7 +912,8 @@ async fn run_ai_web_search(
     let search_term = terms
         .iter()
         .map(|s| s.trim())
-        .find(|s| !s.is_empty())
+        .find(|s| !s.is_empty() && s.chars().any(|c| c.is_ascii_alphabetic()))
+        .or_else(|| terms.iter().map(|s| s.trim()).find(|s| !s.is_empty()))
         .unwrap_or(query);
     let raw_candidates = search_github_releases(search_term, None, timeout, 5).await?;
     if raw_candidates.is_empty() {
@@ -791,29 +931,23 @@ async fn run_ai_web_search(
     );
 
     match call_llm_chat(config, WEB_EXTRACT_RULES, &user_prompt, false).await {
-        Ok(raw) => {
-            if let Ok(items) = extract_json_array(&raw) {
-                // Strictly enforce anti-hallucination: only keep URLs that came
-                // verbatim from the real search results!
-                let verified: Vec<Value> = items
-                    .into_iter()
-                    .filter(|item| {
-                        item.get("url")
-                            .and_then(Value::as_str)
-                            .is_some_and(|u| allowed_urls.contains(u))
-                    })
-                    .collect();
-                if !verified.is_empty() {
-                    return serde_json::to_string(&verified)
-                        .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")));
+        Ok(reply) => {
+            // Respect the LLM's explicit rejection (`[]`) instead of dumping
+            // unvetted GitHub search results back to the user.
+            let mut verified =
+                select_verified_web_candidates(&reply.content, &allowed_urls).unwrap_or_default();
+            if let Some(ref thinking) = reply.thinking {
+                for item in &mut verified {
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.entry("thinking")
+                            .or_insert_with(|| Value::String(thinking.clone()));
+                    }
                 }
             }
-            // Fallback to top real candidates if LLM output wasn't strict JSON
-            serde_json::to_string(&raw_candidates.into_iter().take(5).collect::<Vec<_>>())
+            serde_json::to_string(&verified)
                 .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")))
         }
-        Err(_) => serde_json::to_string(&raw_candidates.into_iter().take(5).collect::<Vec<_>>())
-            .map_err(|e| AppError::Io(format!("Serialize web search failed: {e}")))
+        Err(_) => Ok("[]".into()),
     }
 }
 
@@ -1158,7 +1292,9 @@ pub async fn handle_ai_request(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| AppError::InvalidInput("Search text is required".into()))?;
-            call_llm_chat(&config, INTENT_SYSTEM_RULES, text, false).await
+            call_llm_chat(&config, INTENT_SYSTEM_RULES, text, false)
+                .await
+                .map(|reply| reply.content)
         }
         "web_search" => {
             let query = request
@@ -1583,5 +1719,36 @@ mod tests {
         .expect("verify json");
         eprintln!("[DEEPSEEK LIVE] verify_candidate: {verify_res}");
         assert_eq!(verify_res["reachable"], Value::Bool(true));
+    }
+
+    #[test]
+    fn github_search_query_scopes_to_name_and_strips_chinese_filler() {
+        assert_eq!(
+            build_github_search_query("下载debian 13 lts版本").as_deref(),
+            Some("debian in:name")
+        );
+        assert_eq!(
+            build_github_search_query("yt-dlp windows x64").as_deref(),
+            Some("yt-dlp in:name")
+        );
+        assert_eq!(build_github_search_query("   "), None);
+    }
+
+    #[test]
+    fn verified_web_candidates_respects_empty_llm_rejection() {
+        let allowed: std::collections::HashSet<String> = [
+            "https://github.com/example/spam/releases/download/v1/spam.whl".to_string(),
+        ]
+        .into_iter()
+        .collect();
+        let rejected = select_verified_web_candidates("[]", &allowed).expect("valid empty array");
+        assert!(rejected.is_empty());
+
+        let hallucinated = select_verified_web_candidates(
+            r#"[{"name":"fake","url":"https://evil.example/fake.exe"}]"#,
+            &allowed,
+        )
+        .expect("valid array");
+        assert!(hallucinated.is_empty());
     }
 }

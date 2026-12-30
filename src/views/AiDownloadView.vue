@@ -387,14 +387,19 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
         {{ error }}
       </NAlert>
 
+      <details v-if="results?.thinking" class="ai-thinking-details">
+        <summary class="ai-thinking-summary">{{ t('ai.thinking-toggle') }}</summary>
+        <pre class="ai-thinking-body">{{ results.thinking }}</pre>
+      </details>
+
       <div v-if="results && results.items.length > 0" class="ai-results-list">
         <NCard v-for="item in results.items" :key="item.url" class="ai-result-card" :bordered="true" size="small">
           <div class="ai-result-main">
             <div class="ai-result-info">
-              <div class="ai-result-name">{{ item.name }}</div>
+              <div class="ai-result-name">{{ item.filename || item.name }}</div>
               <NSpace :size="6" wrap class="ai-result-tags">
-                <NTag size="small" round>{{ item.type }}</NTag>
                 <NTag v-if="item.version" size="small" round type="info">{{ item.version }}</NTag>
+                <NTag size="small" round>{{ item.type }}</NTag>
                 <NTag v-if="item.size" size="small" round>{{ bytesToSize(item.size) }}</NTag>
                 <NTag
                   size="small"
@@ -412,7 +417,11 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
                   · {{ t('ai.from', { source: item.source }) }}
                 </NTag>
               </NSpace>
-              <p v-if="item.description" class="ai-result-desc">{{ item.description }}</p>
+              <details v-if="item.reason || item.description" class="ai-item-details">
+                <summary class="ai-item-details-summary">{{ t('ai.details-toggle') }}</summary>
+                <p v-if="item.reason" class="ai-result-reason">{{ item.reason }}</p>
+                <p v-if="item.description" class="ai-result-desc">{{ item.description }}</p>
+              </details>
               <div class="ai-result-local">
                 <NIcon v-if="item.local" :size="14" class="ai-local-icon"><CheckmarkCircleOutline /></NIcon>
                 <span>
@@ -715,12 +724,57 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
   overflow-wrap: anywhere;
 }
 
+.ai-thinking-details {
+  border-radius: var(--radius-md, 12px);
+  background: var(--m3-surface-container-low);
+  border: 1px solid var(--m3-outline-variant);
+  padding: 8px 12px;
+}
+
+.ai-thinking-summary,
+.ai-item-details-summary {
+  cursor: pointer;
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+  color: var(--m3-primary);
+  user-select: none;
+}
+
+.ai-thinking-body {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--m3-surface-container);
+  color: var(--m3-on-surface-variant);
+  font-family: inherit;
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ai-item-details {
+  margin-top: 2px;
+}
+
+.ai-result-reason {
+  margin: 6px 0 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--m3-on-surface);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .ai-result-desc {
-  margin: 0;
-  font-size: var(--font-size-sm, 13px);
+  margin: 4px 0 0;
+  font-size: var(--font-size-xs, 12px);
   color: var(--m3-on-surface-variant);
   line-height: 1.45;
   overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 .ai-result-local {

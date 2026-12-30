@@ -312,6 +312,8 @@ async function queryWebSearch(
         url,
         version: typeof r.version === 'string' ? r.version.trim() : '',
         description: typeof r.description === 'string' ? r.description.trim() : '',
+        reason: typeof r.reason === 'string' ? r.reason.trim() : '',
+        thinking: typeof r.thinking === 'string' ? r.thinking.trim() : '',
         size: typeof r.size === 'number' && r.size > 0 ? r.size : 0,
         packageName: '',
         source: 'AI Web Search',
@@ -366,6 +368,7 @@ export async function searchResources(text: string, dir: string) {
     partial: basicGroups.some((g) => g.status === 'rejected'),
     approvalPolicy: config.approvalPolicy ?? 'always',
     trustedDomains: config.trustedDomains ?? [],
+    thinking: webItems.find((w) => w.thinking)?.thinking || '',
     items: results.map((item) => ({ ...item, local: inventory ? matchLocal(item, inventory) : null })),
   }
 }

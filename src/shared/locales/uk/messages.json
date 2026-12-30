@@ -1730,7 +1730,9 @@
     "verify-html-hint": "This link points to an HTML download page rather than a direct file. Open it in your browser instead.",
     "verify-executable-warn": "Executable installer/package detected. Confirm the host is official before approving.",
     "trust-domain-checkbox": "Trust {host} for future AI downloads",
-    "open-in-browser": "Open in Browser"
+    "open-in-browser": "Open in Browser",
+    "thinking-toggle": "AI thinking process",
+    "details-toggle": "Show details & reasoning"
   },
   "webdav": {
     "section-title": "Призначення WebDAV",
