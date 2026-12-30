@@ -201,10 +201,37 @@ export function remoteTaskToAria2(task: RemoteTask): Aria2Task {
   }
 }
 
+const DISMISSED_REMOTE_TASKS_KEY = 'rayload.lan.dismissedRemoteTasks.v1'
+
+function remoteTaskKey(deviceId: string, gid: string): string {
+  return `${deviceId}:${gid}`
+}
+
+function readDismissedRemoteTasks(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_REMOTE_TASKS_KEY)
+    if (!raw) return new Set()
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0))
+  } catch {
+    return new Set()
+  }
+}
+
+function writeDismissedRemoteTasks(keys: Set<string>): void {
+  try {
+    window.localStorage.setItem(DISMISSED_REMOTE_TASKS_KEY, JSON.stringify([...keys]))
+  } catch {
+    // Best-effort persistence when storage is unavailable.
+  }
+}
+
 export const useLanStore = defineStore('lan', () => {
   const devices = ref<LanDevice[]>([])
   const discovered = ref<DiscoveredDevice[]>([])
   const remoteTasks = ref<RemoteTask[]>([])
+  const dismissedRemoteTasks = readDismissedRemoteTasks()
   const statuses = ref<PeerStatus[]>([])
   const historyStats = ref<PeerHistoryStats[]>([])
   let taskTimer: number | undefined
@@ -237,7 +264,27 @@ export const useLanStore = defineStore('lan', () => {
     const mutationVersion = remoteMutationVersion
     try {
       const tasks = await invoke<RemoteTask[]>('lan_remote_tasks')
-      if (requestId === remoteRequestId && mutationVersion === remoteMutationVersion) remoteTasks.value = tasks
+      if (requestId === remoteRequestId && mutationVersion === remoteMutationVersion) {
+        const visible = tasks.filter((task) => !dismissedRemoteTasks.has(remoteTaskKey(task.deviceId, task.gid)))
+        remoteTasks.value = visible
+        // Keep cached device online flags aligned with live remote task reachability
+        // so reconnecting a peer recovers controls without leaving the task page.
+        if (tasks.length > 0 && devices.value.length > 0) {
+          const liveOnlineByDevice = new Map<string, boolean>()
+          for (const task of tasks) {
+            const prev = liveOnlineByDevice.get(task.deviceId) ?? false
+            liveOnlineByDevice.set(task.deviceId, prev || task.online)
+          }
+          let changed = false
+          const nextDevices = devices.value.map((device) => {
+            const liveOnline = liveOnlineByDevice.get(device.id)
+            if (liveOnline === undefined || liveOnline === device.online) return device
+            changed = true
+            return { ...device, online: liveOnline }
+          })
+          if (changed) devices.value = nextDevices
+        }
+      }
     } catch (error) {
       logger.debug('Lan.refreshRemoteTasks', error)
     } finally {
@@ -379,6 +426,15 @@ export const useLanStore = defineStore('lan', () => {
 
   async function forget(id: string): Promise<void> {
     remoteMutationVersion += 1
+    const prefix = `${id}:`
+    let changed = false
+    for (const key of [...dismissedRemoteTasks]) {
+      if (key.startsWith(prefix)) {
+        dismissedRemoteTasks.delete(key)
+        changed = true
+      }
+    }
+    if (changed) writeDismissedRemoteTasks(dismissedRemoteTasks)
     await invoke('lan_forget_device', { id })
     await Promise.all([refreshDevices(), refreshRemoteTasks(), refreshHistoryStats()])
   }
@@ -399,6 +455,9 @@ export const useLanStore = defineStore('lan', () => {
 
   async function handoff(deviceId: string, url: string, filename: string | null): Promise<RemoteTask> {
     const task = await invoke<RemoteTask>('lan_handoff', { deviceId, url, filename })
+    if (dismissedRemoteTasks.delete(remoteTaskKey(task.deviceId, task.gid))) {
+      writeDismissedRemoteTasks(dismissedRemoteTasks)
+    }
     remoteMutationVersion += 1
     remoteTasks.value = [
       ...remoteTasks.value.filter((item) => item.deviceId !== task.deviceId || item.gid !== task.gid),
@@ -410,6 +469,8 @@ export const useLanStore = defineStore('lan', () => {
 
   /** Drops one remote task from the local list without contacting the peer. */
   function dismissRemoteTask(deviceId: string, gid: string): void {
+    dismissedRemoteTasks.add(remoteTaskKey(deviceId, gid))
+    writeDismissedRemoteTasks(dismissedRemoteTasks)
     remoteMutationVersion += 1
     remoteTasks.value = remoteTasks.value.filter((item) => item.deviceId !== deviceId || item.gid !== gid)
   }

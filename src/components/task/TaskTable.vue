@@ -13,6 +13,7 @@ import {
   ArrowDownOutline,
   ArrowUpOutline,
   FolderOpenOutline,
+  InformationCircleOutline,
   PauseOutline,
   PlayOutline,
   RefreshOutline,
@@ -122,14 +123,18 @@ const sortedTasks = computed<Aria2Task[]>(() => {
   })
 })
 
+const localTasks = computed(() => props.tasks.filter((task) => !task.remote))
 const allChecked = computed(
-  () => props.tasks.length > 0 && props.tasks.every((task) => taskStore.checkedGids.includes(task.gid)),
+  () => localTasks.value.length > 0 && localTasks.value.every((task) => taskStore.checkedGids.includes(task.gid)),
 )
-const someChecked = computed(() => taskStore.checkedGids.length > 0 && !allChecked.value)
+const someChecked = computed(() => {
+  const checkedLocal = localTasks.value.filter((task) => taskStore.checkedGids.includes(task.gid)).length
+  return checkedLocal > 0 && checkedLocal < localTasks.value.length
+})
 
 function toggleAll(checked: boolean): void {
   if (checked) {
-    taskStore.checkAll(props.tasks.filter((item) => !item.remote).map((item) => item.gid))
+    taskStore.checkAll(localTasks.value.map((item) => item.gid))
   } else {
     taskStore.clearChecked()
   }
@@ -161,7 +166,13 @@ function statusTagType(status: string): 'success' | 'info' | 'warning' | 'error'
   }
 }
 
-function primaryAction(task: Aria2Task): 'pause' | 'resume' | 'retry' | 'folder' {
+function primaryAction(task: Aria2Task): 'pause' | 'resume' | 'retry' | 'folder' | 'info' {
+  if (task.remote) {
+    if (!task.remote.online) return 'info'
+    if (task.status === TASK_STATUS.ACTIVE || task.status === TASK_STATUS.WAITING) return 'pause'
+    if (task.status === TASK_STATUS.PAUSED) return 'resume'
+    return 'info'
+  }
   if (task.status === TASK_STATUS.ACTIVE || task.status === TASK_STATUS.WAITING) return 'pause'
   if (task.status === TASK_STATUS.PAUSED) return 'resume'
   if (task.status === TASK_STATUS.ERROR) return 'retry'
@@ -173,6 +184,7 @@ function triggerPrimaryAction(task: Aria2Task): void {
   if (act === 'pause') emit('pause', task)
   else if (act === 'resume') emit('resume', task)
   else if (act === 'retry') emit('retry', task)
+  else if (act === 'info') emit('show-info', task)
   else emit('folder', task)
 }
 
@@ -191,11 +203,12 @@ const contextMenuOptions = computed<DropdownOption[]>(() => {
   const task = contextTask.value
   if (!task) return []
   const options: DropdownOption[] = []
+  const remoteOffline = Boolean(task.remote && !task.remote.online)
   if (task.status === TASK_STATUS.ACTIVE || task.status === TASK_STATUS.WAITING) {
-    options.push({ label: t('task.pause-task'), key: 'pause' })
+    options.push({ label: t('task.pause-task'), key: 'pause', disabled: remoteOffline })
   } else if (task.status === TASK_STATUS.PAUSED) {
-    options.push({ label: t('task.resume-task'), key: 'resume' })
-  } else if (task.status === TASK_STATUS.ERROR) {
+    options.push({ label: t('task.resume-task'), key: 'resume', disabled: remoteOffline })
+  } else if (task.status === TASK_STATUS.ERROR && !task.remote) {
     options.push({ label: t('task.retry-task'), key: 'retry' })
   }
   options.push({ label: t('task.task-detail-title'), key: 'info' })
@@ -353,6 +366,7 @@ function handleContextSelect(key: string): void {
                   <PauseOutline v-if="primaryAction(task) === 'pause'" />
                   <PlayOutline v-else-if="primaryAction(task) === 'resume'" />
                   <RefreshOutline v-else-if="primaryAction(task) === 'retry'" />
+                  <InformationCircleOutline v-else-if="primaryAction(task) === 'info'" />
                   <FolderOpenOutline v-else />
                 </NIcon>
               </template>

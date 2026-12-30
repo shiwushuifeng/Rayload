@@ -533,6 +533,20 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun openAppSettings(): Boolean {
+      return try {
+        val intent = Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runOnUiThread { startActivity(intent) }
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    @JavascriptInterface
     fun batteryOptimizationStatus(): String =
       if (isIgnoringBatteryOptimizations()) "granted" else "denied"
 
