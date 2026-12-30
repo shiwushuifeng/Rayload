@@ -19,8 +19,9 @@ export const NAVIGATION_ITEM_KEYS = [
 export type NavigationItemKey = (typeof NAVIGATION_ITEM_KEYS)[number]
 export type NavigationVisibility = Record<NavigationItemKey, boolean>
 
-// v3 keeps only All, Keep awake, Settings and About in the default bottom bar.
-const STORAGE_KEY = 'rayload.bottom-navigation.visibility.v3'
+// v4 enables AI Download in the default compact bottom bar alongside All, Keep awake, Web transfer and About.
+const STORAGE_KEY = 'rayload.bottom-navigation.visibility.v4'
+const LEGACY_STORAGE_KEY = 'rayload.bottom-navigation.visibility.v3'
 
 function createDefaults(): NavigationVisibility {
   return {
@@ -32,7 +33,7 @@ function createDefaults(): NavigationVisibility {
     statistics: false,
     'lan-devices': false,
     'web-transfer': true,
-    'ai-download': false,
+    'ai-download': true,
     plugins: false,
     trash: false,
     about: true,
@@ -57,11 +58,17 @@ function hydrate(): void {
   if (typeof window === 'undefined') return
 
   try {
-    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null') as unknown
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    const saved = JSON.parse(raw ?? window.localStorage.getItem(LEGACY_STORAGE_KEY) ?? 'null') as unknown
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return
     for (const key of NAVIGATION_ITEM_KEYS) {
       const value = (saved as Record<string, unknown>)[key]
       if (typeof value === 'boolean') visibility[key] = value
+    }
+    if (!raw) {
+      // Migrating from v3: turn on the new AI Download destination by default.
+      visibility['ai-download'] = true
+      persist()
     }
   } catch {
     // Invalid or unavailable storage falls back to all destinations visible.

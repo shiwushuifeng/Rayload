@@ -57,9 +57,13 @@ async function search() {
     </button>
     <p role="status">{{ error }}</p>
     <section v-for="item in selected ? [selected] : results?.items" :key="item.url">
-      <strong>{{ t('ai.found', { name: item.name }) }}</strong>
-      <div>{{ item.type }} · {{ item.version || '—' }} · {{ item.size ? bytesToSize(item.size) : '—' }}</div>
-      <p>{{ item.description }}</p>
+      <strong>{{ item.filename || item.name }}</strong>
+      <div>{{ item.version || '—' }} · {{ item.type }} · {{ item.size ? bytesToSize(item.size) : '—' }}</div>
+      <details v-if="item.reason || item.description">
+        <summary>{{ t('ai.details-toggle') }}</summary>
+        <p v-if="item.reason">{{ item.reason }}</p>
+        <p v-if="item.description">{{ item.description }}</p>
+      </details>
       <div>{{ t('ai.from', { source: item.source }) }}</div>
       <div>
         {{

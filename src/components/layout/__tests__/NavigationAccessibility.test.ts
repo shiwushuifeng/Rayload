@@ -45,6 +45,7 @@ async function setup(path: string) {
       { path: '/plugins', name: 'plugins', component: page },
       { path: '/lan', name: 'lan-devices', component: page },
       { path: '/web-transfer', name: 'web-transfer', component: page },
+      { path: '/ai-download', name: 'ai-download', component: page },
       { path: '/task/:status', name: 'task', component: page },
       {
         path: '/preference',

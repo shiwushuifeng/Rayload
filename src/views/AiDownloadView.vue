@@ -38,6 +38,7 @@ import { useTaskStore } from '@/stores/task'
 import { useWebDavStore } from '@/stores/webdav'
 import { useMirrorStore } from '@/stores/mirror'
 import { useAppMessage } from '@/composables/useAppMessage'
+import { usePlatform } from '@/composables/usePlatform'
 import AiSettings from '@/components/preference/AiSettings.vue'
 import AiDownloadApprovalModal, { type AiApprovalItem } from '@/components/task/AiDownloadApprovalModal.vue'
 import AiSetupWizard from '@/components/task/AiSetupWizard.vue'
@@ -48,6 +49,7 @@ const MAX_RECENT = 8
 const QUICK_EXAMPLES = ['Rayload', 'Ubuntu ISO', 'Python 3'] as const
 
 const { t } = useI18n()
+const { isAndroid } = usePlatform()
 const router = useRouter()
 const preferenceStore = usePreferenceStore()
 const taskStore = useTaskStore()
@@ -508,7 +510,13 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
       </div>
     </div>
 
-    <NDrawer :show="showSettingsDrawer" :width="'min(500px, 94vw)'" placement="right" @update:show="onDrawerShowChange">
+    <NDrawer
+      :show="showSettingsDrawer"
+      :width="'min(500px, 94vw)'"
+      placement="right"
+      :style="isAndroid ? undefined : { top: '34px', height: 'calc(100% - 34px)' }"
+      @update:show="onDrawerShowChange"
+    >
       <NDrawerContent :title="t('ai.settings')" closable>
         <AiSettings :embedded="true" @saved="refreshAiStatus" />
       </NDrawerContent>
