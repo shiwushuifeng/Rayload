@@ -92,17 +92,23 @@ const networkConnection =
     ? undefined
     : (navigator as Navigator & { connection?: NetworkInformationLike }).connection
 const networkType = ref('')
+const networkEffectiveType = ref('')
 
 function refreshNetworkType() {
-  networkType.value = networkConnection?.type || networkConnection?.effectiveType || ''
+  // `effectiveType` ('3g', '4g', ...) is Chromium's bandwidth estimate, not a
+  // cellular transport indicator; Windows desktop WebView2 leaves `type`
+  // undefined and still reports an `effectiveType`.
+  networkType.value = networkConnection?.type || ''
+  networkEffectiveType.value = networkConnection?.effectiveType || ''
 }
 
 const networkStatusLabel = computed(() => {
   if (!online.value) return t('app.speedometer-offline')
   const type = networkType.value
   if (type === 'wifi') return t('app.speedometer-wifi')
-  if (['cellular', 'slow-2g', '2g', '3g', '4g'].includes(type)) {
-    const generation = type === 'cellular' ? '' : ` · ${type.toUpperCase()}`
+  if (type === 'cellular') {
+    const effective = networkEffectiveType.value
+    const generation = ['slow-2g', '2g', '3g', '4g'].includes(effective) ? ` · ${effective.toUpperCase()}` : ''
     return `${t('app.speedometer-cellular')}${generation}`
   }
   return t('app.speedometer-online')
@@ -657,7 +663,7 @@ function handleRestartEngine() {
         },
       ]"
       :style="capsuleStyle"
-      draggable="true"
+      draggable="false"
       @click="handleClick"
       @contextmenu="handleContextMenu"
       @dragstart.prevent

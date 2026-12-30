@@ -98,7 +98,10 @@ function enterKeepAwake(): void {
             <NIcon :size="18" aria-hidden="true"><component :is="item.icon" /></NIcon>
             <span class="sidebar-label">{{ item.label }}</span>
             <Transition name="sidebar-count">
-              <SidebarCount v-if="preferences.config.sidebarTaskCounts" :value="tasks.taskCounts[item.key]" />
+              <SidebarCount
+                v-if="preferences.config.sidebarTaskCounts && (props.compact || !props.collapsed)"
+                :value="tasks.taskCounts[item.key]"
+              />
             </Transition>
           </RouterLink>
         </template>

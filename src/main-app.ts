@@ -4,7 +4,7 @@
  * own content.
  */
 import { createApp, h } from 'vue'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import router from './router'
 import { i18n, loadLocale } from '@/composables/useLocale'
 import { isSupportedLocale, SUPPORTED_LOCALES, type SupportedLocale } from '@shared/localeCatalog'
@@ -55,6 +55,8 @@ const isAddWindow = windowLabel === 'add'
 const isFloatWindow = windowLabel === 'float' || windowLabel === 'float-panel'
 const isSecondaryWindow = isAddWindow || isFloatWindow
 const pinia = createPinia()
+// Secondary windows (add-task and floating) read stores before `secondaryApp.use(pinia)`.
+setActivePinia(pinia)
 
 // ── Global error boundary — catch all uncaught exceptions to log file ──
 // Register before preference hydration so startup failures do not disappear
