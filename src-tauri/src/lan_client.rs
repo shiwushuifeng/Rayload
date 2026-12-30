@@ -233,20 +233,19 @@ fn file_lock() -> &'static Mutex<()> {
     &LOCK
 }
 
-fn load(path: &Path) -> Store {
-    let _guard = file_lock()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Ok(bytes) = std::fs::read(path) else {
-        return Store::default();
+fn load_locked(path: &Path) -> Result<Store, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
+        Err(err) => return Err(format!("cannot read LAN store: {err}")),
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(Store::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| format!("malformed LAN store: {err}"))
 }
 
-fn save(path: &Path, store: &Store) -> Result<(), String> {
-    let _guard = file_lock()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+fn save_locked(path: &Path, store: &Store) -> Result<(), String> {
     let directory = path.parent().ok_or("invalid LAN store path")?;
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let bytes = serde_json::to_vec_pretty(store).map_err(|error| error.to_string())?;
@@ -267,6 +266,42 @@ fn save(path: &Path, store: &Store) -> Result<(), String> {
     #[cfg(not(unix))]
     std::fs::write(&temporary, &bytes).map_err(|error| error.to_string())?;
     std::fs::rename(temporary, path).map_err(|error| error.to_string())
+}
+
+fn read_store(path: &Path) -> Result<Store, String> {
+    let _guard = file_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    load_locked(path)
+}
+
+/// Serializes a complete read -> modify -> save transaction under `file_lock()`
+/// so concurrent edits never overwrite each other and malformed files are
+/// preserved untouched with an explicit error.
+fn update_store<T>(
+    path: &Path,
+    mutate: impl FnOnce(&mut Store) -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = file_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut store = load_locked(path)?;
+    let result = mutate(&mut store)?;
+    save_locked(path, &store)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+fn load(path: &Path) -> Store {
+    read_store(path).expect("valid LAN store in test")
+}
+
+#[cfg(test)]
+fn save(path: &Path, store: &Store) -> Result<(), String> {
+    let _guard = file_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    save_locked(path, store)
 }
 
 fn http_client(direct: bool) -> Result<Client, String> {
@@ -698,75 +733,87 @@ pub async fn pair_request(
 
 /// Phase 2 of pairing: persists a completed `PreparedPeer` into `peers.json`.
 pub fn commit_peer(path: &Path, prepared: PreparedPeer) -> Result<PairResult, String> {
-    let mut store = load(path);
-    store
-        .peers
-        .retain(|peer| peer.address != prepared.base_address);
-    if let Some(index) = store
-        .peers
-        .iter()
-        .position(|peer| peer.fingerprint == prepared.fingerprint)
-    {
-        let previous = store.peers[index].id.clone();
-        {
-            let record = &mut store.peers[index];
-            record.id = prepared.remote_id.clone();
-            record.name = prepared.name.clone();
-            record.arch = prepared.arch.clone();
-            record.address = prepared.base_address.clone();
-            record.private_key = prepared.private_key_b64.clone();
-            record.my_id = prepared.my_id.clone();
-            record.pending = true;
-            record.paired_at = unix_now();
-            // Older hosts omit `deviceId`; keep whatever we already knew.
-            if !prepared.inbound_id.is_empty() {
-                record.inbound_id = prepared.inbound_id.clone();
+    update_store(path, |store| {
+        // Merge by host identity fingerprint BEFORE replacing address records
+        // so re-pairing the same device at the same address preserves its saved
+        // note and tracked tasks, while a different device at that address
+        // never inherits them.
+        if !prepared.fingerprint.is_empty() {
+            if let Some(index) = store
+                .peers
+                .iter()
+                .position(|peer| peer.fingerprint == prepared.fingerprint)
+            {
+                let previous = store.peers[index].id.clone();
+                {
+                    let record = &mut store.peers[index];
+                    record.id = prepared.remote_id.clone();
+                    record.name = prepared.name.clone();
+                    record.arch = prepared.arch.clone();
+                    record.address = prepared.base_address.clone();
+                    record.private_key = prepared.private_key_b64.clone();
+                    record.my_id = prepared.my_id.clone();
+                    record.pending = true;
+                    record.paired_at = unix_now();
+                    // Older hosts omit `deviceId`; keep whatever we already knew.
+                    if !prepared.inbound_id.is_empty() {
+                        record.inbound_id = prepared.inbound_id.clone();
+                    }
+                    record.ticket = prepared.ticket.clone();
+                }
+                let mut dropped = Vec::new();
+                let mut kept = Vec::with_capacity(store.peers.len());
+                for peer in std::mem::take(&mut store.peers) {
+                    if peer.id == prepared.remote_id {
+                        kept.push(peer);
+                    } else if peer.fingerprint == prepared.fingerprint {
+                        dropped.push(peer.id);
+                    } else if peer.address == prepared.base_address {
+                        // A different device previously occupied this address; drop
+                        // its stale address record without migrating its tasks.
+                        continue;
+                    } else {
+                        kept.push(peer);
+                    }
+                }
+                store.peers = kept;
+                for task in store.tasks.iter_mut() {
+                    if task.device_id == previous || dropped.contains(&task.device_id) {
+                        task.device_id = prepared.remote_id.clone();
+                    }
+                }
+                return Ok(PairResult {
+                    id: prepared.remote_id,
+                    name: prepared.name,
+                    fingerprint: prepared.fingerprint,
+                });
             }
-            record.ticket = prepared.ticket.clone();
         }
-        let mut dropped = Vec::new();
-        let mut kept = Vec::with_capacity(store.peers.len());
-        for peer in std::mem::take(&mut store.peers) {
-            if peer.id == prepared.remote_id {
-                kept.push(peer);
-            } else if peer.fingerprint == prepared.fingerprint {
-                dropped.push(peer.id);
-            } else {
-                kept.push(peer);
-            }
-        }
-        store.peers = kept;
-        for task in store.tasks.iter_mut() {
-            if task.device_id == previous || dropped.contains(&task.device_id) {
-                task.device_id = prepared.remote_id.clone();
-            }
-        }
-        save(path, &store)?;
-        return Ok(PairResult {
+
+        // Different device (or legacy record without fingerprint): drop any old
+        // record at the same address without inheriting its note or tasks.
+        store
+            .peers
+            .retain(|peer| peer.address != prepared.base_address);
+        store.peers.push(Peer {
+            id: prepared.remote_id.clone(),
+            my_id: prepared.my_id,
+            name: prepared.name.clone(),
+            note: String::new(),
+            arch: prepared.arch,
+            address: prepared.base_address,
+            private_key: prepared.private_key_b64,
+            fingerprint: prepared.fingerprint.clone(),
+            paired_at: unix_now(),
+            pending: true,
+            inbound_id: prepared.inbound_id,
+            ticket: prepared.ticket,
+        });
+        Ok(PairResult {
             id: prepared.remote_id,
             name: prepared.name,
             fingerprint: prepared.fingerprint,
-        });
-    }
-    store.peers.push(Peer {
-        id: prepared.remote_id.clone(),
-        my_id: prepared.my_id,
-        name: prepared.name.clone(),
-        note: String::new(),
-        arch: prepared.arch,
-        address: prepared.base_address,
-        private_key: prepared.private_key_b64,
-        fingerprint: prepared.fingerprint.clone(),
-        paired_at: unix_now(),
-        pending: true,
-        inbound_id: prepared.inbound_id,
-        ticket: prepared.ticket,
-    });
-    save(path, &store)?;
-    Ok(PairResult {
-        id: prepared.remote_id,
-        name: prepared.name,
-        fingerprint: prepared.fingerprint,
+        })
     })
 }
 
@@ -837,70 +884,73 @@ pub async fn complete_pair(
         return Err("paired device reported a different fingerprint".into());
     }
 
-    let mut store = load(path);
-    let record = Peer {
-        id: data.device_id.clone(),
-        my_id: my_id.clone(),
-        name: data.name.clone(),
-        note: String::new(),
-        arch: data.arch.clone(),
-        address: base,
-        private_key: STANDARD.encode(key.to_bytes()),
-        fingerprint: data.fingerprint.clone(),
-        paired_at: unix_now(),
-        pending: false,
-        inbound_id: data.device_id.clone(),
-        ticket: String::new(),
-    };
-    let existing = store.peers.iter().position(|peer| {
-        peer.id == data.device_id
-            || (!data.fingerprint.is_empty() && peer.fingerprint == data.fingerprint)
-    });
-    if let Some(index) = existing {
-        let previous = store.peers[index].id.clone();
-        let note = std::mem::take(&mut store.peers[index].note);
-        store.peers[index] = record;
-        store.peers[index].note = note;
-        // Keep the tasks this side already pushed under the fresh id.
-        for task in store.tasks.iter_mut() {
-            if task.device_id == previous {
-                task.device_id = data.device_id.clone();
+    update_store(path, |store| {
+        let record = Peer {
+            id: data.device_id.clone(),
+            my_id: my_id.clone(),
+            name: data.name.clone(),
+            note: String::new(),
+            arch: data.arch.clone(),
+            address: base,
+            private_key: STANDARD.encode(key.to_bytes()),
+            fingerprint: data.fingerprint.clone(),
+            paired_at: unix_now(),
+            pending: false,
+            inbound_id: data.device_id.clone(),
+            ticket: String::new(),
+        };
+        let existing = store.peers.iter().position(|peer| {
+            peer.id == data.device_id
+                || (!data.fingerprint.is_empty() && peer.fingerprint == data.fingerprint)
+        });
+        if let Some(index) = existing {
+            let previous = store.peers[index].id.clone();
+            let note = std::mem::take(&mut store.peers[index].note);
+            store.peers[index] = record;
+            store.peers[index].note = note;
+            // Keep the tasks this side already pushed under the fresh id.
+            for task in store.tasks.iter_mut() {
+                if task.device_id == previous {
+                    task.device_id = data.device_id.clone();
+                }
             }
+        } else {
+            store.peers.push(record);
         }
-    } else {
-        store.peers.push(record);
-    }
-    save(path, &store)?;
+        Ok(())
+    })?;
     // The initiator revokes this id when it removes us.
     Ok(my_id)
 }
 
 pub fn confirm(path: &Path, id: &str) -> Result<(), String> {
-    let mut store = load(path);
-    let Some(peer) = store.peers.iter_mut().find(|peer| peer.id == id) else {
-        return Err("device not found".into());
-    };
-    peer.pending = false;
-    save(path, &store)
+    update_store(path, |store| {
+        let Some(peer) = store.peers.iter_mut().find(|peer| peer.id == id) else {
+            return Err("device not found".into());
+        };
+        peer.pending = false;
+        Ok(())
+    })
 }
 
 /// Drops a device that asked to unpair. Missing records are fine, so a retry
 /// stays harmless.
 pub fn remove_device(path: &Path, id: &str) -> Result<(), String> {
-    let mut store = load(path);
-    // The caller knows itself by the id it signs with, which is this side's
-    // record id or the id it registered here.
-    let removed: Vec<String> = store
-        .peers
-        .iter()
-        .filter(|peer| peer.id == id || peer.my_id == id || peer.inbound_id == id)
-        .map(|peer| peer.id.clone())
-        .collect();
-    store.peers.retain(|peer| !removed.contains(&peer.id));
-    store
-        .tasks
-        .retain(|task| !removed.contains(&task.device_id));
-    save(path, &store)
+    update_store(path, |store| {
+        // The caller knows itself by the id it signs with, which is this side's
+        // record id or the id it registered here.
+        let removed: Vec<String> = store
+            .peers
+            .iter()
+            .filter(|peer| peer.id == id || peer.my_id == id || peer.inbound_id == id)
+            .map(|peer| peer.id.clone())
+            .collect();
+        store.peers.retain(|peer| !removed.contains(&peer.id));
+        store
+            .tasks
+            .retain(|task| !removed.contains(&task.device_id));
+        Ok(())
+    })
 }
 
 /// Removes a device locally and revokes its inbound trust. Returns the record
@@ -927,33 +977,33 @@ pub fn forget(path: &Path, id: &str, auth: &AuthService) -> Result<(), String> {
 
 /// Drops every stored address record of one device, plus its tracked tasks.
 fn take_peer_records(path: &Path, id: &str) -> Result<Vec<Peer>, String> {
-    let mut store = load(path);
-    // Removing a device is idempotent: a stale list entry, an already dropped
-    // peer or an offline device must never turn into a "lan_" error in the UI.
-    let fingerprint = store
-        .peers
-        .iter()
-        .find(|peer| peer.id == id)
-        .map(|peer| peer.fingerprint.clone())
-        .unwrap_or_default();
-    let removed: Vec<Peer> = store
-        .peers
-        .iter()
-        .filter(|peer| {
-            peer.id == id || (!fingerprint.is_empty() && peer.fingerprint == fingerprint)
-        })
-        .cloned()
-        .collect();
-    store
-        .peers
-        .retain(|peer| !removed.iter().any(|dropped| dropped.id == peer.id));
-    // Tasks of the removed device go away even when the peer record is already
-    // gone, so a half-finished removal still cleans up.
-    store.tasks.retain(|task| {
-        task.device_id != id && !removed.iter().any(|peer| peer.id == task.device_id)
-    });
-    save(path, &store)?;
-    Ok(removed)
+    update_store(path, |store| {
+        // Removing a device is idempotent: a stale list entry, an already dropped
+        // peer or an offline device must never turn into a "lan_" error in the UI.
+        let fingerprint = store
+            .peers
+            .iter()
+            .find(|peer| peer.id == id)
+            .map(|peer| peer.fingerprint.clone())
+            .unwrap_or_default();
+        let removed: Vec<Peer> = store
+            .peers
+            .iter()
+            .filter(|peer| {
+                peer.id == id || (!fingerprint.is_empty() && peer.fingerprint == fingerprint)
+            })
+            .cloned()
+            .collect();
+        store
+            .peers
+            .retain(|peer| !removed.iter().any(|dropped| dropped.id == peer.id));
+        // Tasks of the removed device go away even when the peer record is already
+        // gone, so a half-finished removal still cleans up.
+        store.tasks.retain(|task| {
+            task.device_id != id && !removed.iter().any(|peer| peer.id == task.device_id)
+        });
+        Ok(removed)
+    })
 }
 
 /// Asks the peer to drop this device from its own device list. Older hosts
@@ -984,22 +1034,23 @@ async fn revoke_remote(peer: &Peer) -> Result<(), String> {
 
 /// Applies a local change to every stored address of one physical device.
 fn update_matching(path: &Path, id: &str, update: impl Fn(&mut Peer)) -> Result<(), String> {
-    let mut store = load(path);
-    let Some(peer) = store.peers.iter().find(|peer| peer.id == id) else {
-        return Err("device not found".into());
-    };
-    let fingerprint = peer.fingerprint.clone();
-    let mut found = false;
-    for peer in store.peers.iter_mut() {
-        if peer.id == id || (!fingerprint.is_empty() && peer.fingerprint == fingerprint) {
-            update(peer);
-            found = true;
+    update_store(path, |store| {
+        let Some(peer) = store.peers.iter().find(|peer| peer.id == id) else {
+            return Err("device not found".into());
+        };
+        let fingerprint = peer.fingerprint.clone();
+        let mut found = false;
+        for peer in store.peers.iter_mut() {
+            if peer.id == id || (!fingerprint.is_empty() && peer.fingerprint == fingerprint) {
+                update(peer);
+                found = true;
+            }
         }
-    }
-    if !found {
-        return Err("device not found".into());
-    }
-    save(path, &store)
+        if !found {
+            return Err("device not found".into());
+        }
+        Ok(())
+    })
 }
 
 /// Renames a paired device locally; the remote host is not modified.
@@ -1019,7 +1070,7 @@ pub fn set_note(path: &Path, id: &str, note: &str) -> Result<(), String> {
 }
 
 pub async fn devices(path: &Path) -> Result<Vec<PeerView>, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let mut views = Vec::new();
     for group in peer_groups(&store) {
         let mut picked = group[0];
@@ -1061,7 +1112,7 @@ pub async fn accepts_credentials(address: &str, username: &str, password: &str) 
 
 /// Reads the live counters of every paired device for the all-devices dashboard.
 pub async fn device_statuses(path: &Path) -> Result<Vec<PeerStatus>, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let mut views = Vec::new();
     for group in peer_groups(&store) {
         let answered = first_answering::<serde_json::Value>(
@@ -1124,7 +1175,7 @@ async fn first_answering<'a, T: serde::de::DeserializeOwned>(
 
 /// Reads compact historical aggregates from every paired device.
 pub async fn device_history_stats(path: &Path) -> Result<Vec<PeerHistoryStats>, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let mut views = Vec::new();
     for group in peer_groups(&store) {
         let answered = first_answering::<HistoryStats>(
@@ -1158,7 +1209,7 @@ pub async fn handoff(
     url: &str,
     filename: Option<String>,
 ) -> Result<RemoteTaskView, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let peer = store
         .peers
         .iter()
@@ -1191,15 +1242,16 @@ pub async fn handoff(
         .to_string();
     let filename = filename.unwrap_or_default();
 
-    let mut store = load(path);
-    store.tasks.push(RemoteTask {
-        device_id: peer.id.clone(),
-        gid: gid.clone(),
-        url: url.to_string(),
-        filename: filename.clone(),
-        created_at: unix_now(),
-    });
-    save(path, &store)?;
+    update_store(path, |store| {
+        store.tasks.push(RemoteTask {
+            device_id: peer.id.clone(),
+            gid: gid.clone(),
+            url: url.to_string(),
+            filename: filename.clone(),
+            created_at: unix_now(),
+        });
+        Ok(())
+    })?;
 
     Ok(RemoteTaskView {
         device_id: peer.id,
@@ -1218,7 +1270,7 @@ pub async fn handoff(
 }
 
 pub async fn remote_tasks(path: &Path) -> Result<Vec<RemoteTaskView>, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let mut views = Vec::new();
     for task in &store.tasks {
         let Some(peer) = store.peers.iter().find(|peer| peer.id == task.device_id) else {
@@ -1310,7 +1362,7 @@ pub async fn remote_action(
     if !matches!(action, "pause" | "unpause" | "remove" | "stop-seeding") {
         return Err("unknown task action".into());
     }
-    let store = load(path);
+    let store = read_store(path)?;
     let peer = store
         .peers
         .iter()
@@ -1318,11 +1370,12 @@ pub async fn remote_action(
         .cloned()
         .ok_or("device is not paired")?;
     if action == "remove" {
-        let mut store = load(path);
-        store
-            .tasks
-            .retain(|task| !(task.device_id == device_id && task.gid == gid));
-        save(path, &store)?;
+        update_store(path, |store| {
+            store
+                .tasks
+                .retain(|task| !(task.device_id == device_id && task.gid == gid));
+            Ok(())
+        })?;
     }
     let route = format!("/api/v1/tasks/{gid}/{action}");
     let headers = signed_headers(&peer, "POST", &route, b"")?;
@@ -1347,11 +1400,12 @@ pub async fn remote_action(
         }
     }
     if action == "stop-seeding" {
-        let mut store = load(path);
-        store
-            .tasks
-            .retain(|task| !(task.device_id == device_id && task.gid == gid));
-        save(path, &store)?;
+        update_store(path, |store| {
+            store
+                .tasks
+                .retain(|task| !(task.device_id == device_id && task.gid == gid));
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -1362,7 +1416,7 @@ pub fn remote_file_request(
     device_id: &str,
     gid: &str,
 ) -> Result<RemoteFileRequest, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let peer = store
         .peers
         .iter()
@@ -1397,7 +1451,7 @@ pub async fn remote_checksum(
     device_id: &str,
     gid: &str,
 ) -> Result<TaskChecksum, String> {
-    let store = load(path);
+    let store = read_store(path)?;
     let peer = store
         .peers
         .iter()
@@ -1876,6 +1930,159 @@ mod tests {
         assert!(
             !store.exists(),
             "pair_request must not persist peers before commit_peer"
+        );
+    }
+
+    #[test]
+    fn concurrent_store_updates_preserve_notes_devices_and_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peers.json");
+        let mut initial = Store::default();
+        initial.peers.push(peer("p1", "http://192.168.1.10:6767", "fp-1"));
+        save(&path, &initial).unwrap();
+
+        let p_note = path.clone();
+        let p_device = path.clone();
+        let p_task = path.clone();
+
+        let t1 = std::thread::spawn(move || {
+            for i in 0..20 {
+                set_note(&p_note, "p1", &format!("Note-{i}")).unwrap();
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for i in 0..20 {
+                commit_peer(
+                    &p_device,
+                    PreparedPeer {
+                        base_address: format!("http://192.168.1.{}:6767", 20 + i),
+                        remote_id: format!("dev-{i}"),
+                        my_id: format!("my-{i}"),
+                        name: format!("Device {i}"),
+                        arch: "x86_64".into(),
+                        private_key_b64: "key".into(),
+                        fingerprint: format!("fp-dev-{i}"),
+                        inbound_id: String::new(),
+                        ticket: String::new(),
+                    },
+                )
+                .unwrap();
+            }
+        });
+        let t3 = std::thread::spawn(move || {
+            for i in 0..20 {
+                update_store(&p_task, |store| {
+                    store.tasks.push(RemoteTask {
+                        device_id: "p1".into(),
+                        gid: format!("gid-{i}"),
+                        url: format!("https://example.com/{i}.bin"),
+                        filename: format!("{i}.bin"),
+                        created_at: i,
+                    });
+                    Ok(())
+                })
+                .unwrap();
+            }
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+        t3.join().unwrap();
+
+        let reloaded = load(&path);
+        assert_eq!(reloaded.peers.len(), 21);
+        let p1 = reloaded.peers.iter().find(|p| p.id == "p1").unwrap();
+        assert_eq!(p1.note, "Note-19");
+        assert_eq!(reloaded.tasks.len(), 20);
+    }
+
+    #[test]
+    fn malformed_peers_file_is_preserved_and_reports_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peers.json");
+        let corrupted = b"{ not valid json !!!";
+        std::fs::write(&path, corrupted).unwrap();
+
+        assert!(read_store(&path).is_err());
+        assert!(set_note(&path, "p1", "test").is_err());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            corrupted,
+            "malformed peers.json must never be overwritten"
+        );
+    }
+
+    #[test]
+    fn repairing_same_address_and_fingerprint_preserves_note_and_tasks_without_leaking_to_other_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peers.json");
+        let mut initial = Store::default();
+        let mut first = peer("old-id", "http://192.168.1.50:6767", "fp-same");
+        first.note = "Living room PC".into();
+        initial.peers.push(first);
+        initial.tasks.push(RemoteTask {
+            device_id: "old-id".into(),
+            gid: "g1".into(),
+            url: "https://example.com/a.iso".into(),
+            filename: "a.iso".into(),
+            created_at: 1,
+        });
+        save(&path, &initial).unwrap();
+
+        // Re-pair the SAME device at the SAME address and fingerprint.
+        commit_peer(
+            &path,
+            PreparedPeer {
+                base_address: "http://192.168.1.50:6767".into(),
+                remote_id: "new-id".into(),
+                my_id: "my-new".into(),
+                name: "Living Room".into(),
+                arch: "x86_64".into(),
+                private_key_b64: "k2".into(),
+                fingerprint: "fp-same".into(),
+                inbound_id: "in-2".into(),
+                ticket: String::new(),
+            },
+        )
+        .unwrap();
+
+        let after_same = load(&path);
+        assert_eq!(after_same.peers.len(), 1);
+        assert_eq!(after_same.peers[0].id, "new-id");
+        assert_eq!(after_same.peers[0].note, "Living room PC");
+        assert_eq!(after_same.tasks.len(), 1);
+        assert_eq!(after_same.tasks[0].device_id, "new-id");
+
+        // Now pair a DIFFERENT device (different fingerprint) at the same address.
+        commit_peer(
+            &path,
+            PreparedPeer {
+                base_address: "http://192.168.1.50:6767".into(),
+                remote_id: "other-dev".into(),
+                my_id: "my-other".into(),
+                name: "Different PC".into(),
+                arch: "arm64".into(),
+                private_key_b64: "k3".into(),
+                fingerprint: "fp-different".into(),
+                inbound_id: String::new(),
+                ticket: String::new(),
+            },
+        )
+        .unwrap();
+
+        let after_other = load(&path);
+        let other = after_other
+            .peers
+            .iter()
+            .find(|p| p.id == "other-dev")
+            .unwrap();
+        assert!(
+            other.note.is_empty(),
+            "note must not leak to a different device at the same address"
+        );
+        assert!(
+            after_other.tasks.iter().all(|t| t.device_id != "other-dev"),
+            "tasks must not leak to a different device at the same address"
         );
     }
 }
