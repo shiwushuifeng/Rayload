@@ -258,6 +258,10 @@ fn map_status_error(status: StatusCode, context: &str) -> AppError {
         StatusCode::FORBIDDEN => ("permission-denied", "Permission denied (403 Forbidden)"),
         StatusCode::NOT_FOUND => ("not-found", "Remote path not found (404 Not Found)"),
         StatusCode::CONFLICT => ("conflict", "Remote directory conflict (409 Conflict)"),
+        StatusCode::PRECONDITION_FAILED => (
+            "conflict",
+            "Remote file already exists (412 Precondition Failed)",
+        ),
         StatusCode::INSUFFICIENT_STORAGE => (
             "insufficient-storage",
             "Remote WebDAV storage is full (507 Insufficient Storage)",
@@ -450,17 +454,18 @@ fn candidate_filename(desired: &str, attempt: usize) -> String {
     }
 }
 
-/// Checks via `HEAD` whether a remote file already exists, returning a non-colliding filename.
-pub async fn resolve_unique_filename(
+/// Checks via `HEAD` whether a remote file already exists starting from
+/// `start_attempt`, returning `(attempt, filename)` for the first free slot.
+async fn resolve_unique_filename_from(
     client: &Client,
     base_url: &Url,
     remote_dir: &str,
-    desired_name: &str,
+    clean_name: &str,
+    start_attempt: usize,
     creds: Option<&WebDavCredentials>,
-) -> Result<String, AppError> {
-    let clean = validate_remote_filename(desired_name)?;
-    for attempt in 0..=MAX_COLLISION_ATTEMPTS {
-        let candidate = candidate_filename(&clean, attempt);
+) -> Result<(usize, String), AppError> {
+    for attempt in start_attempt..=MAX_COLLISION_ATTEMPTS {
+        let candidate = candidate_filename(clean_name, attempt);
         let file_url = build_remote_url(base_url, remote_dir, Some(&candidate))?;
         let resp = apply_auth(client.head(file_url), creds)
             .send()
@@ -468,7 +473,7 @@ pub async fn resolve_unique_filename(
             .map_err(|e| map_reqwest_error(&e, "Failed to check remote filename"))?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
-            return Ok(candidate);
+            return Ok((attempt, candidate));
         }
         if status.is_success() || status == StatusCode::MULTI_STATUS {
             continue;
@@ -479,6 +484,20 @@ pub async fn resolve_unique_filename(
         code: "conflict".into(),
         message: "Too many duplicate files with the same name in the remote directory".into(),
     })
+}
+
+/// Checks via `HEAD` whether a remote file already exists, returning a non-colliding filename.
+pub async fn resolve_unique_filename(
+    client: &Client,
+    base_url: &Url,
+    remote_dir: &str,
+    desired_name: &str,
+    creds: Option<&WebDavCredentials>,
+) -> Result<String, AppError> {
+    let clean = validate_remote_filename(desired_name)?;
+    let (_, name) =
+        resolve_unique_filename_from(client, base_url, remote_dir, &clean, 0, creds).await?;
+    Ok(name)
 }
 
 /// Parses `<getcontentlength>12345</getcontentlength>` (with or without XML namespace prefix).
@@ -589,81 +608,133 @@ where
 
     let client = build_http_client(base_url, verify_tls, None)?;
     ensure_remote_dir(&client, base_url, remote_dir, creds).await?;
-    let remote_filename =
-        resolve_unique_filename(&client, base_url, remote_dir, desired_filename, creds).await?;
-    let file_url = build_remote_url(base_url, remote_dir, Some(&remote_filename))?;
-
-    let file = tokio::fs::File::open(local_path)
-        .await
-        .map_err(|e| AppError::WebDav {
-            code: "staging-missing".into(),
-            message: format!("Failed to open staged file for upload: {e}"),
-        })?;
-
+    let clean_name = validate_remote_filename(desired_filename)?;
     let progress_cb = Arc::new(on_progress);
-    let cancel_for_stream = cancel_rx.clone();
-    let stream = futures_util::stream::try_unfold(
-        (file, 0u64, Instant::now() - PROGRESS_INTERVAL, cancel_for_stream, progress_cb.clone()),
-        move |(mut file, mut sent, mut last_emit, cancel, cb)| async move {
-            if *cancel.borrow() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "cancelled",
-                ));
-            }
-            let mut buf = vec![0u8; CHUNK_SIZE];
-            let n = file.read(&mut buf).await?;
-            if n == 0 {
-                cb(sent, total_size);
-                return Ok(None);
-            }
-            buf.truncate(n);
-            sent = sent.saturating_add(n as u64);
-            if last_emit.elapsed() >= PROGRESS_INTERVAL || sent >= total_size {
-                cb(sent, total_size);
-                last_emit = Instant::now();
-            }
-            Ok(Some((buf, (file, sent, last_emit, cancel, cb))))
-        },
-    );
 
-    let put_req = apply_auth(
-        client
-            .put(file_url.clone())
-            .header(reqwest::header::CONTENT_LENGTH, total_size)
-            .body(reqwest::Body::wrap_stream(stream)),
-        creds,
-    );
-
-    let put_resp = put_req.send().await.map_err(|e| {
+    let mut attempt = 0usize;
+    loop {
         if *cancel_rx.borrow() {
-            AppError::WebDav {
+            return Err(AppError::WebDav {
                 code: "cancelled".into(),
                 message: "WebDAV upload cancelled".into(),
-            }
-        } else {
-            map_reqwest_error(&e, "WebDAV upload failed")
+            });
         }
-    })?;
 
-    if *cancel_rx.borrow() {
-        return Err(AppError::WebDav {
-            code: "cancelled".into(),
-            message: "WebDAV upload cancelled".into(),
+        let (used_attempt, remote_filename) = resolve_unique_filename_from(
+            &client,
+            base_url,
+            remote_dir,
+            &clean_name,
+            attempt,
+            creds,
+        )
+        .await?;
+        let file_url = build_remote_url(base_url, remote_dir, Some(&remote_filename))?;
+
+        let file = tokio::fs::File::open(local_path)
+            .await
+            .map_err(|e| AppError::WebDav {
+                code: "staging-missing".into(),
+                message: format!("Failed to open staged file for upload: {e}"),
+            })?;
+
+        let cancel_for_stream = cancel_rx.clone();
+        let stream = futures_util::stream::try_unfold(
+            (
+                file,
+                0u64,
+                Instant::now() - PROGRESS_INTERVAL,
+                cancel_for_stream,
+                progress_cb.clone(),
+            ),
+            move |(mut file, mut sent, mut last_emit, cancel, cb)| async move {
+                if *cancel.borrow() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "cancelled",
+                    ));
+                }
+                let mut buf = vec![0u8; CHUNK_SIZE];
+                let n = file.read(&mut buf).await?;
+                if n == 0 {
+                    cb(sent, total_size);
+                    return Ok(None);
+                }
+                buf.truncate(n);
+                sent = sent.saturating_add(n as u64);
+                if last_emit.elapsed() >= PROGRESS_INTERVAL || sent >= total_size {
+                    cb(sent, total_size);
+                    last_emit = Instant::now();
+                }
+                Ok(Some((buf, (file, sent, last_emit, cancel, cb))))
+            },
+        );
+
+        // Enforce create-only semantics (`If-None-Match: *`) so concurrent
+        // uploads targeting the same filename never silently overwrite each other.
+        let put_req = apply_auth(
+            client
+                .put(file_url.clone())
+                .header(reqwest::header::CONTENT_LENGTH, total_size)
+                .header(reqwest::header::IF_NONE_MATCH, "*")
+                .body(reqwest::Body::wrap_stream(stream)),
+            creds,
+        );
+
+        let put_resp = put_req.send().await.map_err(|e| {
+            if *cancel_rx.borrow() {
+                AppError::WebDav {
+                    code: "cancelled".into(),
+                    message: "WebDAV upload cancelled".into(),
+                }
+            } else {
+                map_reqwest_error(&e, "WebDAV upload failed")
+            }
+        })?;
+
+        if *cancel_rx.borrow() {
+            return Err(AppError::WebDav {
+                code: "cancelled".into(),
+                message: "WebDAV upload cancelled".into(),
+            });
+        }
+
+        let put_status = put_resp.status();
+        if put_status == StatusCode::PRECONDITION_FAILED {
+            if used_attempt >= MAX_COLLISION_ATTEMPTS {
+                return Err(AppError::WebDav {
+                    code: "conflict".into(),
+                    message: "Too many concurrent filename collisions in the remote directory"
+                        .into(),
+                });
+            }
+            attempt = used_attempt + 1;
+            continue;
+        }
+        if put_status == StatusCode::OK || put_status == StatusCode::NO_CONTENT {
+            // RFC 9110 §9.3.4: 200/204 on PUT indicates an existing resource was
+            // replaced rather than newly created (201). Preserve local staging
+            // rather than risking silent data loss on servers that ignore
+            // `If-None-Match: *`.
+            return Err(AppError::WebDav {
+                code: "ambiguous-overwrite".into(),
+                message: format!(
+                    "WebDAV server returned HTTP {} instead of 201 Created for create-only upload; local staging preserved",
+                    put_status.as_u16()
+                ),
+            });
+        }
+        if !put_status.is_success() {
+            return Err(map_status_error(put_status, "WebDAV upload failed"));
+        }
+
+        on_verifying(total_size);
+        let remote_size = verify_remote_file_size(&client, &file_url, total_size, creds).await?;
+        return Ok(UploadedRemoteFile {
+            remote_filename,
+            remote_size,
         });
     }
-
-    let put_status = put_resp.status();
-    if !put_status.is_success() {
-        return Err(map_status_error(put_status, "WebDAV upload failed"));
-    }
-
-    on_verifying(total_size);
-    let remote_size = verify_remote_file_size(&client, &file_url, total_size, creds).await?;
-    Ok(UploadedRemoteFile {
-        remote_filename,
-        remote_size,
-    })
 }
 
 #[cfg(test)]

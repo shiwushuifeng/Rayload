@@ -59,7 +59,8 @@ fn default_verify_tls() -> bool {
 
 pub struct WebDavManager {
     vault: Arc<dyn SecretVault>,
-    active_cancels: Mutex<HashMap<String, watch::Sender<bool>>>,
+    active_cancels: Mutex<HashMap<String, (u64, watch::Sender<bool>)>>,
+    next_attempt_id: std::sync::atomic::AtomicU64,
 }
 
 pub struct WebDavState(pub Arc<WebDavManager>);
@@ -69,6 +70,7 @@ impl WebDavManager {
         Self {
             vault: Arc::new(PlatformSecretVault::new(app_data_dir)),
             active_cancels: Mutex::new(HashMap::new()),
+            next_attempt_id: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
@@ -77,6 +79,7 @@ impl WebDavManager {
         Self {
             vault,
             active_cancels: Mutex::new(HashMap::new()),
+            next_attempt_id: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
@@ -241,7 +244,7 @@ impl WebDavManager {
     /// Cancels any active upload for `gid`, cleans up local staging, and removes the binding.
     /// Never deletes any already-completed remote file.
     pub async fn cancel_and_cleanup(&self, db: &Database, gid: &str) -> Result<(), AppError> {
-        if let Some(cancel_tx) = self.active_cancels.lock().await.remove(gid) {
+        if let Some((_, cancel_tx)) = self.active_cancels.lock().await.remove(gid) {
             let _ = cancel_tx.send(true);
         }
         if let Some(upload) = db.get_task_webdav_upload(gid).await? {
@@ -298,10 +301,17 @@ impl WebDavManager {
         emit(&upload);
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
-        self.active_cancels
+        let attempt_id = self
+            .next_attempt_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some((_, previous_tx)) = self
+            .active_cancels
             .lock()
             .await
-            .insert(gid.clone(), cancel_tx);
+            .insert(gid.clone(), (attempt_id, cancel_tx))
+        {
+            let _ = previous_tx.send(true);
+        }
 
         // Setup failures must follow the same cleanup and retry path as transfer errors.
         let result = async {
@@ -349,7 +359,36 @@ impl WebDavManager {
         }
         .await;
 
-        self.active_cancels.lock().await.remove(&gid);
+        // Only the still-active attempt may remove its own handle and persist
+        // its final state. A worker whose binding was cancelled/deleted or
+        // superseded by a newer attempt must never resurrect the deleted row
+        // or overwrite the newer attempt.
+        let still_current = {
+            let mut active = self.active_cancels.lock().await;
+            if active
+                .get(&gid)
+                .is_some_and(|(current_id, _)| *current_id == attempt_id)
+            {
+                active.remove(&gid);
+                true
+            } else {
+                false
+            }
+        };
+        if !still_current {
+            return Err(AppError::WebDav {
+                code: "cancelled".into(),
+                message: "WebDAV upload was cancelled or superseded".into(),
+            });
+        }
+
+        // Guard against a race where the binding row was deleted concurrently.
+        if db.get_task_webdav_upload(&gid).await?.is_none() {
+            return Err(AppError::WebDav {
+                code: "cancelled".into(),
+                message: "WebDAV upload binding was removed".into(),
+            });
+        }
 
         match result {
             Ok(uploaded) => {
@@ -690,8 +729,20 @@ mod tests {
                 if let Some(forced) = *state.forced_put_status.lock().await {
                     return (forced, HeaderMap::new(), Vec::new());
                 }
-                state.files.lock().await.insert(key, body.to_vec());
-                (StatusCode::CREATED, HeaderMap::new(), Vec::new())
+                let mut files = state.files.lock().await;
+                let if_none_match = headers
+                    .get(axum::http::header::IF_NONE_MATCH)
+                    .and_then(|v| v.to_str().ok());
+                if if_none_match == Some("*") && files.contains_key(&key) {
+                    return (StatusCode::PRECONDITION_FAILED, HeaderMap::new(), Vec::new());
+                }
+                let existed = files.insert(key, body.to_vec()).is_some();
+                let status = if existed {
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::CREATED
+                };
+                (status, HeaderMap::new(), Vec::new())
             }
             _ => (StatusCode::METHOD_NOT_ALLOWED, HeaderMap::new(), Vec::new()),
         }
@@ -1161,6 +1212,188 @@ mod tests {
         assert_eq!(
             dav_state.files.lock().await.get("/recover/interrupted.zip"),
             Some(&b"resumable data".to_vec())
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_same_name_uploads_use_create_only_and_preserve_both_payloads() {
+        let dav_state = MockDavState::default();
+        let base_url = spawn_mock_dav(dav_state.clone()).await;
+        let db = Arc::new(Database::open_in_memory().expect("db"));
+        let manager = Arc::new(WebDavManager::with_vault(Arc::new(
+            InMemorySecretVault::default(),
+        )));
+        let saved = manager
+            .save_target(
+                &db,
+                WebDavTargetInput {
+                    id: None,
+                    name: "SameName NAS".into(),
+                    base_url,
+                    remote_dir: "/same".into(),
+                    username: String::new(),
+                    password: Some(String::new()),
+                    verify_tls: true,
+                },
+            )
+            .await
+            .expect("save");
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let emit: Arc<dyn Fn(&TaskWebDavUpload) + Send + Sync> = Arc::new(|_| {});
+
+        let mut futs = Vec::new();
+        for (gid, payload) in [("same-1", b"AAA".to_vec()), ("same-2", b"BBB".to_vec())] {
+            let staging = WebDavManager::prepare_staging_dir(tmp.path(), gid).expect("staging");
+            let file = staging.join("report.bin");
+            std::fs::write(&file, &payload).expect("write");
+            manager
+                .bind_task(
+                    &db,
+                    gid,
+                    &saved.id,
+                    &staging,
+                    &["https://example.com/report.bin".into()],
+                )
+                .await
+                .expect("bind");
+            let m = manager.clone();
+            let d = db.clone();
+            let e = emit.clone();
+            futs.push(async move { m.run_upload_for_gid(d, gid.into(), file, e).await });
+        }
+
+        let results = futures_util::future::join_all(futs).await;
+        let mut names = Vec::new();
+        for res in results {
+            let done = res.expect("concurrent same-name upload succeeds");
+            assert_eq!(done.state, "completed");
+            names.push(done.remote_filename.expect("remote filename"));
+        }
+        names.sort();
+        assert_eq!(names, vec!["report (1).bin", "report.bin"]);
+
+        let files = dav_state.files.lock().await;
+        let mut payloads: Vec<Vec<u8>> = [
+            files.get("/same/report.bin").cloned().expect("report.bin"),
+            files
+                .get("/same/report (1).bin")
+                .cloned()
+                .expect("report (1).bin"),
+        ]
+        .into();
+        payloads.sort();
+        assert_eq!(payloads, vec![b"AAA".to_vec(), b"BBB".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn ambiguous_overwrite_put_response_preserves_local_staging() {
+        let dav_state = MockDavState::default();
+        *dav_state.forced_put_status.lock().await = Some(StatusCode::NO_CONTENT);
+        let base_url = spawn_mock_dav(dav_state.clone()).await;
+        let db = Arc::new(Database::open_in_memory().expect("db"));
+        let manager = Arc::new(WebDavManager::with_vault(Arc::new(
+            InMemorySecretVault::default(),
+        )));
+        let saved = manager
+            .save_target(
+                &db,
+                WebDavTargetInput {
+                    id: None,
+                    name: "Ambiguous NAS".into(),
+                    base_url,
+                    remote_dir: "/ambig".into(),
+                    username: String::new(),
+                    password: Some(String::new()),
+                    verify_tls: true,
+                },
+            )
+            .await
+            .expect("save");
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let staging = WebDavManager::prepare_staging_dir(tmp.path(), "amb-1").expect("staging");
+        let file = staging.join("doc.bin");
+        std::fs::write(&file, b"XYZ").expect("write");
+        manager
+            .bind_task(
+                &db,
+                "amb-1",
+                &saved.id,
+                &staging,
+                &["https://example.com/doc.bin".into()],
+            )
+            .await
+            .expect("bind");
+        let emit: Arc<dyn Fn(&TaskWebDavUpload) + Send + Sync> = Arc::new(|_| {});
+
+        let err = manager
+            .run_upload_for_gid(db.clone(), "amb-1".into(), file.clone(), emit)
+            .await;
+        assert!(
+            matches!(err, Err(AppError::WebDav { ref code, .. }) if code == "ambiguous-overwrite"),
+            "expected ambiguous-overwrite, got {err:?}"
+        );
+        assert!(file.exists(), "local staging must be preserved on ambiguous PUT");
+        assert_eq!(std::fs::read(&file).unwrap(), b"XYZ");
+    }
+
+    #[tokio::test]
+    async fn cancelled_worker_cannot_resurrect_deleted_binding() {
+        let dav_state = MockDavState::default();
+        let base_url = spawn_mock_dav(dav_state.clone()).await;
+        let db = Arc::new(Database::open_in_memory().expect("db"));
+        let manager = Arc::new(WebDavManager::with_vault(Arc::new(
+            InMemorySecretVault::default(),
+        )));
+        let saved = manager
+            .save_target(
+                &db,
+                WebDavTargetInput {
+                    id: None,
+                    name: "Cancel NAS".into(),
+                    base_url,
+                    remote_dir: "/cancel".into(),
+                    username: String::new(),
+                    password: Some(String::new()),
+                    verify_tls: true,
+                },
+            )
+            .await
+            .expect("save");
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let staging = WebDavManager::prepare_staging_dir(tmp.path(), "can-1").expect("staging");
+        let file = staging.join("large.bin");
+        std::fs::write(&file, vec![42u8; 256 * 1024]).expect("write");
+        manager
+            .bind_task(
+                &db,
+                "can-1",
+                &saved.id,
+                &staging,
+                &["https://example.com/large.bin".into()],
+            )
+            .await
+            .expect("bind");
+
+        let m_cancel = manager.clone();
+        let db_cancel = db.clone();
+        let cancel_task = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            m_cancel.cancel_and_cleanup(&db_cancel, "can-1").await.unwrap();
+        });
+
+        let emit: Arc<dyn Fn(&TaskWebDavUpload) + Send + Sync> = Arc::new(|_| {});
+        let _ = manager
+            .run_upload_for_gid(db.clone(), "can-1".into(), file.clone(), emit)
+            .await;
+        cancel_task.await.unwrap();
+        // Ensure binding stays deleted even if cancel raced with worker finish.
+        manager.cancel_and_cleanup(&db, "can-1").await.unwrap();
+        assert!(
+            db.get_task_webdav_upload("can-1").await.unwrap().is_none(),
+            "deleted WebDAV binding must never be resurrected"
         );
     }
 }
