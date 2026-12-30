@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use super::{
-    unique_target_path, validate_transfer_filename, ActiveUpload, WebFileView, WebTransferState,
-    DISK_FREE_BUFFER_BYTES,
+    finalize_unique_no_replace, validate_transfer_filename, ActiveUpload, WebFileView,
+    WebTransferState, DISK_FREE_BUFFER_BYTES,
 };
 use crate::api_server::stream_file;
 use crate::commands::fs::disk_free_space;
@@ -510,12 +510,12 @@ async fn complete_upload(
         return resp;
     }
 
-    let entry = {
+    let (entry_name, entry_temp_path, entry_total_size) = {
         let mut guard = state
             .uploads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(existing) = guard.get(&id) else {
+        let Some(existing) = guard.get_mut(&id) else {
             return json_error(StatusCode::NOT_FOUND, "upload not found");
         };
         if existing.writing {
@@ -527,43 +527,83 @@ async fn complete_upload(
                 "uploaded size does not match declared totalSize",
             );
         }
-        let Some(removed) = guard.remove(&id) else {
-            return json_error(StatusCode::NOT_FOUND, "upload not found");
-        };
-        removed
+        // Keep the upload entry and temp file intact until finalization
+        // succeeds so transient directory/rename failures can be retried with
+        // the same upload ID.
+        existing.writing = true;
+        (
+            existing.name.clone(),
+            existing.temp_path.clone(),
+            existing.total_size,
+        )
+    };
+
+    let release_for_retry = |state: &WebTransferState, upload_id: &str| {
+        if let Some(entry) = state
+            .uploads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(upload_id)
+        {
+            entry.writing = false;
+        }
     };
 
     let receive_dir = state.receive_dir();
     if let Err(error) = tokio::fs::create_dir_all(&receive_dir).await {
+        release_for_retry(&state, &id);
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("cannot create receive directory: {error}"),
         );
     }
-    let final_path = unique_target_path(&receive_dir, &entry.name);
-    if let Err(error) = tokio::fs::rename(&entry.temp_path, &final_path).await {
-        return json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("cannot finalize uploaded file: {error}"),
-        );
-    }
+    let finalize_dir = receive_dir.clone();
+    let finalize_temp = entry_temp_path.clone();
+    let finalize_name = entry_name.clone();
+    let final_path = match tokio::task::spawn_blocking(move || {
+        finalize_unique_no_replace(&finalize_temp, &finalize_dir, &finalize_name)
+    })
+    .await
+    {
+        Ok(Ok(path)) => path,
+        Ok(Err(error)) => {
+            release_for_retry(&state, &id);
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("cannot finalize uploaded file: {error}"),
+            );
+        }
+        Err(error) => {
+            release_for_retry(&state, &id);
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("cannot finalize uploaded file: {error}"),
+            );
+        }
+    };
+
+    state
+        .uploads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&id);
     let _ = state.list_files().await;
     state.emit_updated(true);
     let final_name = final_path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or(&entry.name)
+        .unwrap_or(&entry_name)
         .to_string();
     log::info!(
         target: "web_transfer",
         "web upload completed bytes={}",
-        entry.total_size
+        entry_total_size
     );
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "name": final_name,
-            "size": entry.total_size,
+            "size": entry_total_size,
         })),
     )
         .into_response()
@@ -912,5 +952,134 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(traversal.status(), reqwest::StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn concurrent_same_name_finalizations_preserve_both_files_with_distinct_names() {
+        let (base, web, dir) = setup(true, Vec::new()).await;
+        let http = client();
+        let cookie = login_cookie(&base, &web).await;
+
+        let mut upload_ids = Vec::new();
+        for payload in [b"first-payload-111".as_slice(), b"second-payload-222".as_slice()] {
+            let created: serde_json::Value = http
+                .post(format!("{base}/api/v1/web/uploads"))
+                .header(COOKIE, &cookie)
+                .header("x-rayload-web", "1")
+                .json(&serde_json::json!({ "name": "dup.bin", "totalSize": payload.len() }))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let id = created["id"].as_str().unwrap().to_string();
+            let put = http
+                .put(format!("{base}/api/v1/web/uploads/{id}"))
+                .header(COOKIE, &cookie)
+                .header("x-rayload-web", "1")
+                .header("x-offset", "0")
+                .body(payload.to_vec())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(put.status(), reqwest::StatusCode::OK);
+            upload_ids.push(id);
+        }
+
+        let futs = upload_ids.into_iter().map(|id| {
+            let http = http.clone();
+            let base = base.clone();
+            let cookie = cookie.clone();
+            async move {
+                let res = http
+                    .post(format!("{base}/api/v1/web/uploads/{id}/complete"))
+                    .header(COOKIE, &cookie)
+                    .header("x-rayload-web", "1")
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), reqwest::StatusCode::OK);
+                res.json::<serde_json::Value>().await.unwrap()
+            }
+        });
+
+        let completed = futures_util::future::join_all(futs).await;
+        let mut names: Vec<String> = completed
+            .iter()
+            .map(|v| v["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["dup (1).bin", "dup.bin"]);
+
+        let mut contents: Vec<Vec<u8>> = names
+            .iter()
+            .map(|name| std::fs::read(dir.path().join("WebTransfer").join(name)).unwrap())
+            .collect();
+        contents.sort();
+        assert_eq!(
+            contents,
+            vec![b"first-payload-111".to_vec(), b"second-payload-222".to_vec()]
+        );
+    }
+
+    #[tokio::test]
+    async fn finalization_failure_retains_upload_id_and_temp_file_for_retry() {
+        let (base, web, dir) = setup(true, Vec::new()).await;
+        let http = client();
+        let cookie = login_cookie(&base, &web).await;
+
+        let payload = b"retry-complete-bytes";
+        let created: serde_json::Value = http
+            .post(format!("{base}/api/v1/web/uploads"))
+            .header(COOKIE, &cookie)
+            .header("x-rayload-web", "1")
+            .json(&serde_json::json!({ "name": "retry.bin", "totalSize": payload.len() }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = created["id"].as_str().unwrap().to_string();
+        let put = http
+            .put(format!("{base}/api/v1/web/uploads/{id}"))
+            .header(COOKIE, &cookie)
+            .header("x-rayload-web", "1")
+            .header("x-offset", "0")
+            .body(payload.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put.status(), reqwest::StatusCode::OK);
+
+        // Simulate a transient receive-directory failure by pointing override at a file path.
+        let blocking_file = dir.path().join("not-a-directory");
+        std::fs::write(&blocking_file, b"blocker").unwrap();
+        let original_receive = web.receive_dir();
+        web.set_test_backend(Arc::new(WebStub { completed: Vec::new() }), blocking_file.clone());
+
+        let failed = http
+            .post(format!("{base}/api/v1/web/uploads/{id}/complete"))
+            .header(COOKIE, &cookie)
+            .header("x-rayload-web", "1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(failed.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Restore valid receive dir and retry with the SAME upload ID.
+        web.set_test_backend(Arc::new(WebStub { completed: Vec::new() }), original_receive.clone());
+        let retried = http
+            .post(format!("{base}/api/v1/web/uploads/{id}/complete"))
+            .header(COOKIE, &cookie)
+            .header("x-rayload-web", "1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(retried.status(), reqwest::StatusCode::OK);
+        let done: serde_json::Value = retried.json().await.unwrap();
+        assert_eq!(done["name"], "retry.bin");
+        assert_eq!(std::fs::read(original_receive.join("retry.bin")).unwrap(), payload);
     }
 }

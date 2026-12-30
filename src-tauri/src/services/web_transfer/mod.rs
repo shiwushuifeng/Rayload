@@ -557,6 +557,87 @@ pub fn unique_target_path(dir: &Path, filename: &str) -> PathBuf {
     dir.join(format!("{stem}-{}", uuid::Uuid::new_v4()))
 }
 
+/// Atomically moves `temp_path` into `dir` under a non-colliding filename
+/// without ever replacing an existing file.
+///
+/// Uses `hard_link` (atomic `EEXIST`/`ERROR_ALREADY_EXISTS` on both POSIX and
+/// Windows NTFS) followed by removing `temp_path`. On filesystems that reject
+/// hard links (e.g. Android FUSE/sdcard or cross-device mounts), falls back to
+/// `OpenOptions::create_new(true)` + copy + remove, which is also atomic
+/// no-replace.
+pub fn finalize_unique_no_replace(
+    temp_path: &Path,
+    dir: &Path,
+    filename: &str,
+) -> std::io::Result<PathBuf> {
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("file");
+    let ext = path.extension().and_then(|e| e.to_str());
+
+    for index in 0..10_000usize {
+        let candidate_name = if index == 0 {
+            filename.to_string()
+        } else {
+            match ext {
+                Some(ext) if !ext.is_empty() => format!("{stem} ({index}).{ext}"),
+                _ => format!("{stem} ({index})"),
+            }
+        };
+        let candidate = dir.join(candidate_name);
+        match std::fs::hard_link(temp_path, &candidate) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(temp_path);
+                return Ok(candidate);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::Unsupported
+                        | std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::Other
+                ) =>
+            {
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&candidate)
+                {
+                    Ok(mut dst) => {
+                        let copy_res = (|| -> std::io::Result<()> {
+                            let mut src = std::fs::File::open(temp_path)?;
+                            std::io::copy(&mut src, &mut dst)?;
+                            dst.sync_all()?;
+                            Ok(())
+                        })();
+                        if let Err(copy_err) = copy_res {
+                            drop(dst);
+                            let _ = std::fs::remove_file(&candidate);
+                            return Err(copy_err);
+                        }
+                        let _ = std::fs::remove_file(temp_path);
+                        return Ok(candidate);
+                    }
+                    Err(open_err) if open_err.kind() == std::io::ErrorKind::AlreadyExists => {
+                        continue;
+                    }
+                    Err(open_err) => return Err(open_err),
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    let fallback = dir.join(format!("{stem}-{}", uuid::Uuid::new_v4()));
+    std::fs::hard_link(temp_path, &fallback)?;
+    let _ = std::fs::remove_file(temp_path);
+    Ok(fallback)
+}
+
 async fn cleanup_stale_temps(receive_dir: &Path) {
     let temp_dir = receive_dir.join(".web-transfer");
     let Ok(mut entries) = tokio::fs::read_dir(&temp_dir).await else {
