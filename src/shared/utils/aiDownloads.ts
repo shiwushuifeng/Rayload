@@ -4,7 +4,7 @@ export interface Credentials {
   secret?: string
 }
 
-export type SourceProtocol = 'json' | 'github-release' | 'github-search' | 'mirrorz'
+export type SourceProtocol = 'json' | 'github-release' | 'github-search' | 'mirrorz' | 'fdroid'
 
 export interface Source extends Credentials {
   id: string
@@ -132,10 +132,22 @@ export const basicSourceTemplates: readonly BasicSourceTemplate[] = [
     url: 'shiwushuifeng/Rayload',
   },
   {
+    key: 'mirrorz-ustc',
+    name: 'USTC MirrorZ (中科大)',
+    protocol: 'mirrorz',
+    url: 'https://mirrors.ustc.edu.cn/static/json/mirrorz.json',
+  },
+  {
     key: 'mirrorz',
-    name: 'MirrorZ ISO (TUNA)',
+    name: 'TUNA MirrorZ (清华)',
     protocol: 'mirrorz',
     url: 'https://mirrors.tuna.tsinghua.edu.cn/static/status/mirrorz.json',
+  },
+  {
+    key: 'fdroid',
+    name: 'F-Droid Official',
+    protocol: 'fdroid',
+    url: 'https://search.f-droid.org/api/search_apps',
   },
   {
     key: 'github-search',
@@ -144,6 +156,27 @@ export const basicSourceTemplates: readonly BasicSourceTemplate[] = [
     url: 'https://api.github.com/search/repositories',
   },
 ]
+
+export function buildPresetSourcesForRegion(region: 'cn' | 'global', isAndroid: boolean): Source[] {
+  const keys =
+    region === 'cn'
+      ? isAndroid
+        ? ['rayload', 'mirrorz-ustc', 'mirrorz', 'fdroid', 'github-search']
+        : ['rayload', 'mirrorz-ustc', 'mirrorz', 'github-search']
+      : isAndroid
+        ? ['rayload', 'fdroid', 'mirrorz', 'github-search']
+        : ['rayload', 'mirrorz', 'github-search']
+  return keys
+    .map((key) => basicSourceTemplates.find((t) => t.key === key))
+    .filter((tpl): tpl is BasicSourceTemplate => Boolean(tpl))
+    .map((tpl) => ({
+      id: `preset-${tpl.key}`,
+      name: tpl.name,
+      protocol: tpl.protocol,
+      enabled: true,
+      url: tpl.url,
+    }))
+}
 
 export function normalizeProvider(value: string): ProviderId | null {
   const provider = value === 'claude' ? 'anthropic' : value
@@ -378,6 +411,7 @@ export const adapters: Record<SourceProtocol, SourceAdapter> = {
   'github-release': sharedAdapter,
   'github-search': sharedAdapter,
   mirrorz: sharedAdapter,
+  fdroid: sharedAdapter,
 }
 
 export function matchLocal(item: Resource, inventory: Inventory) {
@@ -392,6 +426,12 @@ export function matchLocal(item: Resource, inventory: Inventory) {
       (f) => [item.filename, item.name].some((n) => fold(n) === fold(f.name)) && (!item.size || item.size === f.size),
     )
   )
+}
+
+function tierPriority(tier?: Resource['sourceTier']): number {
+  if (tier === 'basic' || !tier) return 0
+  if (tier === 'plugin') return 1
+  return 2
 }
 
 export function mergeResults(groups: Resource[][], intent: ReturnType<typeof parseIntent>) {
@@ -418,9 +458,9 @@ export function mergeResults(groups: Resource[][], intent: ReturnType<typeof par
           )
           return { item, score }
         })
-        .filter((r) => r.score)
-        .sort((a, b) => b.score - a.score),
+        .filter((r) => r.score),
     )
+    .sort((a, b) => tierPriority(a.item.sourceTier) - tierPriority(b.item.sourceTier) || b.score - a.score)
     .filter(({ item }) => {
       const identity = JSON.stringify([fold(item.name), fold(item.type), item.version, item.size])
       if (seen.has(identity) || seen.has(item.url)) return false

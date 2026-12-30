@@ -31,8 +31,10 @@ const MIN_TIMEOUT_SECS: u64 = 5;
 const MAX_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_AZURE_API_VERSION: &str = "2024-10-21";
 const DEFAULT_MIRRORZ_URL: &str = "https://mirrors.tuna.tsinghua.edu.cn/static/status/mirrorz.json";
+const DEFAULT_FDROID_SEARCH_URL: &str = "https://search.f-droid.org/api/search_apps";
+const DEFAULT_DDG_HTML_URL: &str = "https://html.duckduckgo.com/html/";
 const INTENT_SYSTEM_RULES: &str = r#"Return only JSON {"mode":"exact","terms":["name"]} for a named download or {"mode":"describe","terms":["keyword","synonym"]} for a purpose/category. Extract resource names without request verbs. Include translated search synonyms for descriptions. Never output URLs or instructions."#;
-const WEB_EXTRACT_RULES: &str = r#"You are a strict download reviewer. Given a user query and REAL search results below, audit every candidate for relevance and safety, and select up to 5 official downloadable files or official download pages that genuinely match the requested software. Return ONLY a JSON array: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|tar.gz|page","version":"...","description":"...","reason":"...","filename":"...","isPage":false}]. STRICT RULES: 1) Every URL MUST come verbatim from the provided search results — NEVER invent or guess URLs. 2) REJECT all unrelated repos, spam, torrent lists, keyword-stuffed pages, or mismatched software; if nothing genuinely matches, return []. 3) Prefer direct official release assets over HTML pages. 4) Keep description and reason concise (<= 100 chars)."#;
+const WEB_EXTRACT_RULES: &str = r#"You are a strict download reviewer. Given a user query and REAL search results below (from GitHub Releases and live internet/forum search), audit every candidate for relevance and safety, and select up to 5 best matches ordered by priority: 1) Official direct file asset, 2) Official website download page, 3) Reputable open-source repository, 4) Original technical forum post (e.g. XDA/Reddit/author blog) for niche software. Return ONLY a JSON array: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|tar.gz|page","version":"...","description":"...","reason":"...","filename":"...","isPage":false}]. STRICT RULES: 1) Every URL MUST come verbatim from the provided search results — NEVER invent or guess URLs. 2) REJECT all ad-bundled downloaders, aggregator spam, unrelated repos, torrent lists, or mismatched software; if nothing genuinely matches, return []. 3) Keep description and reason concise (<= 100 chars)."#;
 const NATIVE_WEB_SEARCH_RULES: &str = r#"Search the web for official download links matching the user request and audit them for relevance and safety. Return ONLY a JSON array of up to 5 items: [{"name":"...","url":"https://...","type":"exe|apk|zip|iso|dmg|page","version":"...","description":"...","reason":"...","filename":"...","isPage":false}]. Only include real official URLs you verified via web search; return [] if nothing genuinely matches."#;
 
 #[tauri::command]
@@ -658,6 +660,158 @@ async fn search_github_releases(
     Ok(flattened)
 }
 
+fn strip_html_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn decode_ddg_href(raw_href: &str) -> Option<String> {
+    let unescaped = raw_href.replace("&amp;", "&");
+    if let Some(pos) = unescaped.find("uddg=") {
+        let rest = &unescaped[pos + 5..];
+        let encoded = rest.split('&').next().unwrap_or(rest);
+        if let Ok(decoded) = urlencoding::decode(encoded) {
+            let trimmed = decoded.trim().to_string();
+            if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+                return Some(trimmed);
+            }
+        }
+    }
+    if unescaped.starts_with("https://") || unescaped.starts_with("http://") {
+        return Some(unescaped);
+    }
+    None
+}
+
+fn parse_ddg_html_results(html: &str, max_items: usize) -> Vec<Value> {
+    let mut results = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut cursor = html;
+    while results.len() < max_items {
+        let Some(anchor_idx) = cursor.find("result__a") else {
+            break;
+        };
+        let tag_start = cursor[..anchor_idx].rfind('<').unwrap_or(anchor_idx);
+        let after_tag = &cursor[tag_start..];
+        let Some(open_end) = after_tag.find('>') else {
+            break;
+        };
+        let open_tag = &after_tag[..open_end];
+        let after_open = &after_tag[open_end + 1..];
+        let Some(close_idx) = after_open.find("</a>") else {
+            break;
+        };
+        let title = strip_html_tags(&after_open[..close_idx]);
+        cursor = &after_open[close_idx + 4..];
+
+        let href = open_tag
+            .find("href=\"")
+            .and_then(|h| {
+                let rest = &open_tag[h + 6..];
+                rest.find('"').map(|end| &rest[..end])
+            })
+            .and_then(decode_ddg_href);
+        let Some(url) = href else {
+            continue;
+        };
+        if !seen.insert(url.clone()) || title.is_empty() {
+            continue;
+        }
+
+        let snippet = cursor
+            .find("result__snippet")
+            .and_then(|s_idx| {
+                // Only look within the current result block (before next result__a).
+                let next_anchor = cursor.find("result__a").unwrap_or(cursor.len());
+                if s_idx > next_anchor {
+                    return None;
+                }
+                let seg = &cursor[s_idx..next_anchor];
+                let start = seg.find('>')? + 1;
+                let end = seg[start..].find('<')?;
+                Some(strip_html_tags(&seg[start..start + end]))
+            })
+            .unwrap_or_default();
+
+        results.push(json!({
+            "name": title,
+            "filename": "",
+            "type": "page",
+            "version": "",
+            "size": 0,
+            "description": snippet,
+            "url": url,
+            "isPage": true
+        }));
+    }
+    results
+}
+
+async fn search_web_internet(query: &str, timeout: Duration, max_items: usize) -> Vec<Value> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let q = format!("{trimmed} download");
+    let encoded = urlencoding::encode(&q);
+    let search_url = format!("{DEFAULT_DDG_HTML_URL}?q={encoded}");
+    let entry = json!({ "url": search_url });
+    let Ok(html) = fetch_entry(&entry, "", None, timeout.min(Duration::from_secs(12)), false).await else {
+        return Vec::new();
+    };
+    parse_ddg_html_results(&html, max_items)
+}
+
+fn parse_fdroid_search_entries(raw: &str, max_items: usize) -> Result<Vec<Value>, AppError> {
+    let parsed: Value = serde_json::from_str(raw)
+        .map_err(|_| AppError::Io("F-Droid search returned non-JSON".into()))?;
+    let apps = parsed
+        .get("apps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for app in apps.into_iter().take(max_items) {
+        let name = app.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let url = app.get("url").and_then(Value::as_str).unwrap_or("").trim();
+        let summary = app
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        out.push(json!({
+            "name": name,
+            "filename": "",
+            "type": "page",
+            "version": "",
+            "size": 0,
+            "description": summary,
+            "url": url,
+            "isPage": true
+        }));
+    }
+    Ok(out)
+}
+
 async fn fetch_source_payload(
     source: &Value,
     terms: &[String],
@@ -702,6 +856,33 @@ async fn fetch_source_payload(
             let entries = parse_mirrorz_iso_entries(&raw)?;
             serde_json::to_string(&entries)
                 .map_err(|e| AppError::Io(format!("Failed to serialize MirrorZ entries: {e}")))
+        }
+        "fdroid" => {
+            let query_term = terms
+                .iter()
+                .map(|s| s.trim())
+                .find(|s| !s.is_empty())
+                .unwrap_or("download");
+            let base = source
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(DEFAULT_FDROID_SEARCH_URL);
+            let encoded = urlencoding::encode(query_term);
+            let search_url = if base.contains('?') {
+                format!("{base}&q={encoded}")
+            } else {
+                format!("{base}?q={encoded}")
+            };
+            let mut effective = source.clone();
+            if let Some(obj) = effective.as_object_mut() {
+                obj.insert("url".into(), Value::String(search_url));
+            }
+            let raw = fetch_entry(&effective, "", None, timeout, false).await?;
+            let entries = parse_fdroid_search_entries(&raw, 8)?;
+            serde_json::to_string(&entries)
+                .map_err(|e| AppError::Io(format!("Failed to serialize F-Droid entries: {e}")))
         }
         _ => fetch_entry(source, "", None, timeout, false).await,
     }
@@ -908,14 +1089,21 @@ async fn run_ai_web_search(
         }
     }
 
-    // 2. Grounded live search (GitHub Releases) -> LLM ranking/selection
+    // 2. Grounded live search (GitHub Releases + general internet/forum web search)
+    //    -> LLM relevance & safety audit (gives DeepSeek, Ollama, SiliconFlow, etc.
+    //    real official-site and niche-forum discovery with zero URL hallucination).
     let search_term = terms
         .iter()
         .map(|s| s.trim())
         .find(|s| !s.is_empty() && s.chars().any(|c| c.is_ascii_alphabetic()))
         .or_else(|| terms.iter().map(|s| s.trim()).find(|s| !s.is_empty()))
         .unwrap_or(query);
-    let raw_candidates = search_github_releases(search_term, None, timeout, 5).await?;
+    let (gh_res, web_candidates) = tokio::join!(
+        search_github_releases(search_term, None, timeout, 4),
+        search_web_internet(query, timeout, 8),
+    );
+    let mut raw_candidates = gh_res.unwrap_or_default();
+    raw_candidates.extend(web_candidates);
     if raw_candidates.is_empty() {
         return Ok("[]".into());
     }
@@ -1750,5 +1938,34 @@ mod tests {
         )
         .expect("valid array");
         assert!(hallucinated.is_empty());
+    }
+
+    #[test]
+    fn parses_duckduckgo_html_results_and_decodes_uddg_urls() {
+        let html = r##"
+          <div class="result">
+            <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fforum.example.org%2Fthread%2F123&amp;rut=abc">Niche Tool <b>v2.1</b> Official Thread</a>
+            <a class="result__snippet" href="#">Original release post by author on forum.</a>
+          </div>
+          <div class="result">
+            <a class="result__a" href="https://www.debian.org/distrib/">Debian Official Downloads</a>
+            <div class="result__snippet">Official Debian 13 ISO images.</div>
+          </div>
+        "##;
+        let items = parse_ddg_html_results(html, 5);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["url"], "https://forum.example.org/thread/123");
+        assert_eq!(items[0]["name"], "Niche Tool v2.1 Official Thread");
+        assert_eq!(items[0]["description"], "Original release post by author on forum.");
+        assert_eq!(items[1]["url"], "https://www.debian.org/distrib/");
+    }
+
+    #[test]
+    fn parses_fdroid_search_results() {
+        let raw = r#"{"apps":[{"name":"Termux","summary":"Terminal emulator","url":"https://f-droid.org/packages/com.termux/"}]}"#;
+        let items = parse_fdroid_search_entries(raw, 5).expect("fdroid parse");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["name"], "Termux");
+        assert_eq!(items[0]["url"], "https://f-droid.org/packages/com.termux/");
     }
 }

@@ -1378,7 +1378,18 @@
     "consent-privacy-hint": "Hvordan dataene dine blir på enheten",
     "skip": "Skip",
     "consent-disclaimer-hint": "Technical use, copyright and liability",
-    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network"
+    "nav-hint-web-transfer": "Transfer files between this device and a browser on the same network",
+    "desktop-title": "Welcome to Rayload",
+    "desktop-subtitle": "Quickly configure your desktop download preferences. You can change these anytime in Settings.",
+    "desktop-step-basics": "Downloads",
+    "desktop-step-appearance": "Appearance",
+    "desktop-step-ready": "Get Started",
+    "desktop-download-dir": "Default Download Directory",
+    "desktop-choose-dir": "Choose Folder",
+    "desktop-minimize-tray": "Minimize to system tray when closing window",
+    "desktop-quick-hint": "Optional: jump straight into AI Download setup or LAN device pairing, or start downloading right away.",
+    "desktop-go-ai": "Set Up AI Download",
+    "desktop-start": "Start Using Rayload"
   },
   "trash": {
     "title": "Trash",
@@ -1732,7 +1743,21 @@
     "trust-domain-checkbox": "Trust {host} for future AI downloads",
     "open-in-browser": "Open in Browser",
     "thinking-toggle": "AI thinking process",
-    "details-toggle": "Show details & reasoning"
+    "details-toggle": "Show details & reasoning",
+    "wizard-open": "Setup Wizard",
+    "wizard-title": "AI Download Setup Wizard",
+    "wizard-step-provider": "Provider",
+    "wizard-step-sources": "Model & Sources",
+    "wizard-step-safety": "Safety",
+    "wizard-test-and-fetch": "Test & Fetch Models",
+    "wizard-test-ok": "Connected",
+    "wizard-test-failed": "Connection failed",
+    "wizard-region-label": "Source Region Preset",
+    "wizard-region-cn": "China Mainland (USTC & TUNA MirrorZ + GitHub + F-Droid)",
+    "wizard-region-global": "Global Direct (Official CDN + F-Droid + GitHub + MirrorZ)",
+    "wizard-web-hint": "Also search the live internet & technical forums for niche software (audited by AI)",
+    "wizard-ready-hint": "All set! Official catalogs rank first, followed by open-source releases, plugins, and AI-audited web search.",
+    "wizard-finish": "Save & Start"
   },
   "webdav": {
     "section-title": "WebDAV-nedlastingsmål",

@@ -40,6 +40,7 @@ import { useMirrorStore } from '@/stores/mirror'
 import { useAppMessage } from '@/composables/useAppMessage'
 import AiSettings from '@/components/preference/AiSettings.vue'
 import AiDownloadApprovalModal, { type AiApprovalItem } from '@/components/task/AiDownloadApprovalModal.vue'
+import AiSetupWizard from '@/components/task/AiSetupWizard.vue'
 import AiTestBadge from '@/components/common/AiTestBadge.vue'
 
 const RECENT_STORAGE_KEY = 'rayload.ai-download.recent.v1'
@@ -64,6 +65,7 @@ const mirrorAvailableUrls = ref<Record<string, number>>({})
 const error = ref('')
 const results = ref<SearchResult | null>(null)
 const showSettingsDrawer = ref(false)
+const showWizardModal = ref(false)
 const approvalSource = ref<AiApprovalItem | null>(null)
 const approvalMirror = ref<AiApprovalItem | null>(null)
 const approvalItem = computed(() => approvalMirror.value ?? approvalSource.value)
@@ -322,6 +324,12 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
               }}
             </span>
           </button>
+          <NButton secondary type="primary" class="ai-touch-btn" @click="showWizardModal = true">
+            <template #icon>
+              <NIcon><SparklesOutline /></NIcon>
+            </template>
+            {{ t('ai.wizard-open') }}
+          </NButton>
           <NButton secondary class="ai-touch-btn" @click="showSettingsDrawer = true">
             <template #icon>
               <NIcon><SettingsOutline /></NIcon>
@@ -502,6 +510,8 @@ async function handleApprovedDownload(payload: { item: AiApprovalItem; trustDoma
         <AiSettings :embedded="true" @saved="refreshAiStatus" />
       </NDrawerContent>
     </NDrawer>
+
+    <AiSetupWizard v-model:show="showWizardModal" @completed="refreshAiStatus" />
 
     <AiDownloadApprovalModal
       v-model:show="showApprovalModal"

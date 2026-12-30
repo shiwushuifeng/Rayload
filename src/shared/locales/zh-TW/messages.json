@@ -1378,7 +1378,18 @@
     "consent-privacy-hint": "瞭解您的資料如何保留在本機",
     "skip": "略過",
     "consent-disclaimer-hint": "技術用途、版權與責任說明",
-    "nav-hint-web-transfer": "透過區域網路與瀏覽器互傳檔案"
+    "nav-hint-web-transfer": "透過區域網路與瀏覽器互傳檔案",
+    "desktop-title": "歡迎使用 Rayload",
+    "desktop-subtitle": "快速完成桌面端基礎設定，後續隨時可在設定頁修改。",
+    "desktop-step-basics": "下載與結束",
+    "desktop-step-appearance": "外觀與懸浮球",
+    "desktop-step-ready": "開始使用",
+    "desktop-download-dir": "預設下載目錄",
+    "desktop-choose-dir": "選擇資料夾",
+    "desktop-minimize-tray": "關閉視窗時最小化到系統匣",
+    "desktop-quick-hint": "可選：現在前往設定 AI 下載或配對區網裝置，也可以直接開始使用。",
+    "desktop-go-ai": "設定 AI 下載",
+    "desktop-start": "開始使用 Rayload"
   },
   "trash": {
     "title": "回收站",
@@ -1732,7 +1743,21 @@
     "trust-domain-checkbox": "信任 {host}，後續同網域免審批",
     "open-in-browser": "在瀏覽器開啟",
     "thinking-toggle": "AI 思考鏈",
-    "details-toggle": "檢視詳情與說明"
+    "details-toggle": "檢視詳情與說明",
+    "wizard-open": "設定精靈",
+    "wizard-title": "AI 下載設定精靈",
+    "wizard-step-provider": "選擇服務商",
+    "wizard-step-sources": "模型與軟體源",
+    "wizard-step-safety": "安全策略",
+    "wizard-test-and-fetch": "測試連線並取得模型",
+    "wizard-test-ok": "連線成功",
+    "wizard-test-failed": "連線失敗",
+    "wizard-region-label": "軟體源區域預設",
+    "wizard-region-cn": "中國大陸最佳化（中科大 USTC + 清華 TUNA MirrorZ + GitHub + F-Droid）",
+    "wizard-region-global": "全球直連（官方目錄 + F-Droid + GitHub + MirrorZ）",
+    "wizard-web-hint": "同時開啟全網與技術論壇搜尋以尋找小眾軟體（結果均由 AI 嚴格審核）",
+    "wizard-ready-hint": "準備就緒！搜尋將依「官方目錄 → 開源發行版 → 外掛源 → AI 審核全網/論壇」優先順序排列。",
+    "wizard-finish": "儲存並開始使用"
   },
   "webdav": {
     "section-title": "WebDAV 下載目標",

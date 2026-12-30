@@ -84,6 +84,7 @@ const protocolOptions = computed(() => [
   { label: 'GitHub Releases (owner/repo)', value: 'github-release' },
   { label: 'GitHub Search', value: 'github-search' },
   { label: 'MirrorZ ISO', value: 'mirrorz' },
+  { label: 'F-Droid Official', value: 'fdroid' },
   { label: 'HTTPS JSON', value: 'json' },
 ])
 
@@ -102,7 +103,9 @@ const keyRequired = computed(() => (config.value ? requiresApiKey(config.value) 
 const hasInvalidSource = computed(
   () =>
     config.value?.sources.some(
-      (s) => !s.name.trim() || (s.protocol !== 'github-search' && s.protocol !== 'mirrorz' && !s.url.trim()),
+      (s) =>
+        !s.name.trim() ||
+        (s.protocol !== 'github-search' && s.protocol !== 'mirrorz' && s.protocol !== 'fdroid' && !s.url.trim()),
     ) ?? false,
 )
 
@@ -256,7 +259,9 @@ function sourceUrlPlaceholder(protocol: SourceProtocol): string {
     case 'github-search':
       return 'https://api.github.com/search/repositories'
     case 'mirrorz':
-      return 'https://mirrors.tuna.tsinghua.edu.cn/static/status/mirrorz.json'
+      return 'https://mirrors.ustc.edu.cn/static/json/mirrorz.json'
+    case 'fdroid':
+      return 'https://search.f-droid.org/api/search_apps'
     default:
       return 'https://example.com/catalog.json'
   }
@@ -436,7 +441,9 @@ function openPluginsPage(): void {
           <NTabPane name="basic" :tab="t('ai.sources-basic')">
             <div class="ai-sources-toolbar">
               <NButton size="small" secondary @click="addTemplateSource('rayload')">+ Rayload · GitHub</NButton>
-              <NButton size="small" secondary @click="addTemplateSource('mirrorz')">+ MirrorZ ISO</NButton>
+              <NButton size="small" secondary @click="addTemplateSource('mirrorz-ustc')">+ USTC MirrorZ</NButton>
+              <NButton size="small" secondary @click="addTemplateSource('mirrorz')">+ TUNA MirrorZ</NButton>
+              <NButton size="small" secondary @click="addTemplateSource('fdroid')">+ F-Droid</NButton>
               <NButton size="small" secondary @click="addTemplateSource('github-search')">
                 + {{ t('ai.source-github-search') }}
               </NButton>
